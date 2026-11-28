@@ -30,7 +30,7 @@ concurrency:
 env:
   # 版本集中在这里，方便按实际工具链微调
   QT_VERSION: '6.11.1'          # 与 scripts/build_android.ps1 默认一致；按需改
-  QT_MODULES: 'qtshadertools qtsvg qttools'   # ShaderTools/Svg/LinguistTools 所需
+  QT_MODULES: 'qtshadertools'   # 只需 addon 模块；qtsvg/qttools 属 Essentials，随主包自带
   ANDROID_COMPILE_SDK: '37.0'   # 与 CMakeLists.txt / build_android.ps1 一致；SDK 平台目录即 android-37.0
   BEDROCKMAP_ANDROID_PLATFORM: 'android-28'   # NDK 目标平台（脚本默认 android-28）
   ANDROID_ABI: 'arm64-v8a'
@@ -110,18 +110,21 @@ jobs:
 
       # ---------- 5. Qt：host 工具 + android 库 ----------
       # host 安装提供 androiddeployqt / qsb / lupdate；android 安装提供交叉编译库
+      # 注意：Qt 6.8+ 的 Linux 桌面 arch 名为 linux_gcc_64（旧版是 gcc_64）
       - name: Install Qt (host tools)
+        id: qt_host
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
           host: linux
           target: desktop
-          arch: gcc_64
+          arch: linux_gcc_64
           modules: ${{ env.QT_MODULES }}
-          install-dir: ${{ runner.temp }}/QtHost
+          dir: ${{ runner.temp }}/QtHost
           cache: true
 
       - name: Install Qt (android arm64-v8a)
+        id: qt_android
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -129,15 +132,18 @@ jobs:
           target: android
           arch: android_arm64_v8a
           modules: ${{ env.QT_MODULES }}
-          install-dir: ${{ runner.temp }}/QtAndroid
+          dir: ${{ runner.temp }}/QtAndroid
           cache: true
 
       - name: Resolve toolchain paths
         env:
           NDK_VERSION: ${{ env.NDK_VERSION }}
+          QT_HOST_OUT: ${{ steps.qt_host.outputs.qt-root-dir }}
+          QT_ANDROID_OUT: ${{ steps.qt_android.outputs.qt-root-dir }}
         run: |
-          QT_HOST="${RUNNER_TEMP}/QtHost/${QT_VERSION}/gcc_64"
-          QT_ANDROID="${RUNNER_TEMP}/QtAndroid/${QT_VERSION}/android_arm64_v8a"
+          # 优先用 action 输出的真实安装目录，兜底再按 version/arch 推断
+          QT_HOST="${QT_HOST_OUT:-${RUNNER_TEMP}/QtHost/${QT_VERSION}/linux_gcc_64}"
+          QT_ANDROID="${QT_ANDROID_OUT:-${RUNNER_TEMP}/QtAndroid/${QT_VERSION}/android_arm64_v8a}"
           ANDROID_SDK="${ANDROID_SDK_ROOT}"
           if [ -n "$NDK_VERSION" ] && [ -d "${ANDROID_SDK}/ndk/${NDK_VERSION}" ]; then
             NDK_ROOT="${ANDROID_SDK}/ndk/${NDK_VERSION}"
