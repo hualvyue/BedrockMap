@@ -728,17 +728,30 @@ QSGNode* TerrainQuickItem::updateArrayPaintNode(QSGNode* oldNode, const MapCamer
     const auto takeLayer = [&]() -> int {
         if (!array_tile_pool_.freeLayers.isEmpty()) return array_tile_pool_.freeLayers.takeLast();
         auto victim = array_tile_pool_.tileLayers.end();
-        quint64 oldest = std::numeric_limits<quint64>::max();
-        for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {
-            // Residency is reset on every dimension or layer change, so every
-            // key belongs to the active view.
-            if (it.value() < 0 || (isProtected(it.key()) && it.key().lod == nextBlocksPerTexel) ||
-                array_tile_pool_.retiringLayers.contains(it.value()))
-                continue;
-            const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);
-            if (lastUsed < oldest) {
-                oldest = lastUsed;
-                victim = it;
+        // Three-tier eviction. The key property is that a zoom transition never
+        // discards the coarse tiles the shader is currently using as fallback:
+        // after zooming in, fine tiles are still being baked and only the coarse
+        // levels already resident can draw the view. Evicting them all blanks the
+        // whole map until the fine tiles arrive.
+        //   pass 0: any tile outside the visible window (always safe).
+        //   pass 1: a visible tile of a non-target level (stale fallback).
+        //   pass 2: last resort, the oldest visible target-level tile, so the
+        //           LRU can still make room when every layer is on screen.
+        for (int pass = 0; pass < 3 && victim == array_tile_pool_.tileLayers.end(); ++pass) {
+            quint64 oldest = std::numeric_limits<quint64>::max();
+            for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {
+                // Residency is reset on every dimension or layer change, so every
+                // key belongs to the active view.
+                if (it.value() < 0 || array_tile_pool_.retiringLayers.contains(it.value())) continue;
+                const bool protectedTile = isProtected(it.key());
+                const bool targetLevel = it.key().lod == nextBlocksPerTexel;
+                if (pass == 0 && protectedTile) continue;
+                if (pass == 1 && protectedTile && targetLevel) continue;
+                const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);
+                if (lastUsed < oldest) {
+                    oldest = lastUsed;
+                    victim = it;
+                }
             }
         }
         if (victim == array_tile_pool_.tileLayers.end()) {
@@ -796,7 +809,14 @@ QSGNode* TerrainQuickItem::updateArrayPaintNode(QSGNode* oldNode, const MapCamer
             surfaceUploads.append({array_tile_pool_.clearLayerImage, QPoint(0, 0), assigned.value()});
         }
         array_tile_pool_.pageTableDirty = true;
-        if (!tile.empty) array_tile_pool_.terrainTiles.insert(tile.key);
+        // An empty delivery replaces the tile's content with a cleared layer.
+        // Drop any stale "has chunks" residency so the page table marks it
+        // TILE_EMPTY (0x40) instead of TILE_RESIDENT with alpha=0 texels, which
+        // would make sampling fail and leave a hole in the map.
+        if (tile.empty)
+            array_tile_pool_.terrainTiles.remove(tile.key);
+        else
+            array_tile_pool_.terrainTiles.insert(tile.key);
         tileUploads.append({std::move(tile.color), tile.destination, assigned.value()});
         surfaceUploads.append({std::move(tile.surface), tile.destination, assigned.value()});
         array_tile_pool_.uploadedTiles.insert(tile.key);
