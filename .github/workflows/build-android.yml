@@ -123,27 +123,57 @@ jobs:
           dir: ${{ runner.temp }}/QtHost
           cache: true
 
+      # 注意：这里不能用 install-qt-action。
+      # Qt 6.8 起 android 包从 linux_x64/android 搬到了 all_os/android，
+      # 而 action 固定传 host=linux 给 aqt，aqt 只会去查旧路径（最高 6.6.x），
+      # 于是报 "No available Qt version found"。直接用 aqt 传 host=all_os 才能解析到 6.11.x。
       - name: Install Qt (android arm64-v8a)
-        id: qt_android
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: linux
-          target: android
-          arch: android_arm64_v8a
-          modules: ${{ env.QT_MODULES }}
-          dir: ${{ runner.temp }}/QtAndroid
-          cache: true
+        env:
+          ANDROID_QT_DIR: ${{ runner.temp }}/QtAndroid
+        run: |
+          set -e
+          # 固定用系统的 python3（Ubuntu 24.04 上是 3.12）：
+          # 上一步 install-qt-action 可能装了更新的 Python 并改了 PATH，
+          # aqtinstall/py7zr 在过新的 Python 上容易出问题。
+          PY=/usr/bin/python3
+          $PY -m pip --version >/dev/null 2>&1 || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq python3-pip
+          }
+          pip_install() {
+            $PY -m pip install --quiet "$@" 2>/dev/null \
+              || $PY -m pip install --quiet --break-system-packages "$@" 2>/dev/null \
+              || $PY -m pip install --quiet --user --break-system-packages "$@"
+          }
+          pip_install "aqtinstall==3.3.0"
+
+          # host=all_os 是 Qt6 android 包的正确仓库根；arch 仍为 android_arm64_v8a
+          # -b 固定官方源，避免 aqt 分配到不稳定镜像（如 ftp.jaist.ac.jp）导致下载超时；
+          # 失败重试一次，aqt 会跳过已完成的归档。
+          install_android_qt() {
+            $PY -m aqt install-qt all_os android "$QT_VERSION" android_arm64_v8a \
+              --outputdir "$ANDROID_QT_DIR" \
+              --modules "$QT_MODULES" \
+              --base https://download.qt.io \
+              --timeout 60
+          }
+          install_android_qt || { echo "first attempt failed, retrying..."; install_android_qt; }
+
+          echo "=== installed tree ==="
+          ls -1 "$ANDROID_QT_DIR"
+          QT_A="$ANDROID_QT_DIR/$QT_VERSION/android_arm64_v8a"
+          echo "QT_ANDROID=$QT_A" >> "$GITHUB_ENV"
+          test -f "$QT_A/bin/qt-cmake" || { echo "android qt-cmake missing under $QT_A"; ls -1 "$ANDROID_QT_DIR/$QT_VERSION" || true; exit 1; }
 
       - name: Resolve toolchain paths
         env:
           NDK_VERSION: ${{ env.NDK_VERSION }}
           QT_HOST_OUT: ${{ steps.qt_host.outputs.qt-root-dir }}
-          QT_ANDROID_OUT: ${{ steps.qt_android.outputs.qt-root-dir }}
         run: |
-          # 优先用 action 输出的真实安装目录，兜底再按 version/arch 推断
+          # host 用 action 输出的真实安装目录，兜底按 version/arch 推断；
+          # android 目录由上一步写入 GITHUB_ENV（aqt 安装布局固定为 version/arch）
           QT_HOST="${QT_HOST_OUT:-${RUNNER_TEMP}/QtHost/${QT_VERSION}/linux_gcc_64}"
-          QT_ANDROID="${QT_ANDROID_OUT:-${RUNNER_TEMP}/QtAndroid/${QT_VERSION}/android_arm64_v8a}"
+          QT_ANDROID="${QT_ANDROID:-${RUNNER_TEMP}/QtAndroid/${QT_VERSION}/android_arm64_v8a}"
           ANDROID_SDK="${ANDROID_SDK_ROOT}"
           if [ -n "$NDK_VERSION" ] && [ -d "${ANDROID_SDK}/ndk/${NDK_VERSION}" ]; then
             NDK_ROOT="${ANDROID_SDK}/ndk/${NDK_VERSION}"
