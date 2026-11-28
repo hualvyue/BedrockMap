@@ -251,4 +251,18 @@ jobs:
           ls -lh dist/*.apk
 
       # ---------- 11. 上传产物 ----------
-      - nam
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BedrockMap-${{ env.ANDROID_ABI }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # ---------- 12. 打 v* 标签时创建 Release ----------
+      - name: Publish Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          generate_release_notes: true
