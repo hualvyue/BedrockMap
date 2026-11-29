@@ -51,6 +51,108 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      # ---------- 1b. 自动打上“放大后地图变棋盘格”的修复（幂等） ----------
+      # 手机上手工改 C++ 很容易漏改，所以由 CI 直接改源码：
+      #   - 已含修复标记 -> 跳过
+      #   - 否则整段替换 takeLayer 驱逐逻辑（原版 / 上一版修复都能覆盖）
+      #   - 找不到锚点则直接失败，绝不产出一个“其实没修”的包
+      - name: Apply zoom-in fix (idempotent)
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import sys
+
+          MARK = "BEDROCKMAP_ZOOM_FIX_V2"
+          path = pathlib.Path("src/qml/terrainquickitem.cpp")
+          src = path.read_text(encoding="utf-8")
+
+          NEW_LINES = [
+              "    const auto takeLayer = [&]() -> int {",
+              "        if (!array_tile_pool_.freeLayers.isEmpty()) return array_tile_pool_.freeLayers.takeLast();",
+              "        // BEDROCKMAP_ZOOM_FIX_V2",
+              "        // Reclaim only tiles that lie outside the visible window. A visible tile",
+              "        // is either the level being drawn or the coarser fallback the shader",
+              "        // samples while the requested level is still being baked, and the",
+              "        // provider only re-delivers a tile after a view change: evicting one of",
+              "        // them leaves a hole (or a fully checkered map, when the coarse fallback",
+              "        // levels are reclaimed right after a zoom) that never heals by itself.",
+              "        // When every layer is on screen the upload is deferred instead.",
+              "        auto victim = array_tile_pool_.tileLayers.end();",
+              "        quint64 oldest = std::numeric_limits<quint64>::max();",
+              "        for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {",
+              "            if (it.value() < 0 || array_tile_pool_.retiringLayers.contains(it.value())) continue;",
+              "            if (isProtected(it.key())) continue;",
+              "            const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);",
+              "            if (lastUsed < oldest) {",
+              "                oldest = lastUsed;",
+              "                victim = it;",
+              "            }",
+              "        }",
+              "        if (victim == array_tile_pool_.tileLayers.end()) {",
+              "            layersExhausted = true;",
+              "            return -1;",
+              "        }",
+              "        const int retiredLayer = victim.value();",
+              "        array_tile_pool_.pageTableDirty = true;",
+              "        array_tile_pool_.uploadedTiles.remove(victim.key());",
+              "        array_tile_pool_.terrainTiles.remove(victim.key());",
+              "        array_tile_pool_.tileLayers.erase(victim);",
+              "        array_tile_pool_.layerLastUsed.remove(retiredLayer);",
+              "        array_tile_pool_.retiringLayers.insert(retiredLayer, array_tile_pool_.frameCounter);",
+              "        return -1;",
+              "    };"
+          ]
+          NEW_BLOCK = "\n".join(NEW_LINES) + "\n"
+
+
+          def patch_lambda(text):
+              anchor = "    const auto takeLayer = [&]() -> int {"
+              start = text.find(anchor)
+              if start < 0:
+                  return None, "anchor not found"
+              brace = text.find("{", start)
+              depth = 0
+              i = brace
+              while i < len(text):
+                  if text[i] == "{":
+                      depth += 1
+                  elif text[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          break
+                  i += 1
+              if depth != 0:
+                  return None, "unbalanced braces"
+              end = i + 1
+              if text[end:end + 1] == ";":
+                  end += 1
+              return text[:start] + NEW_BLOCK + text[end:], "replaced"
+
+
+          if MARK in src:
+              print("zoom fix already present -> skip")
+          else:
+              patched, message = patch_lambda(src)
+              if patched is None:
+                  print("ERROR: cannot patch takeLayer (" + message + ")")
+                  sys.exit(1)
+              src = patched
+              stale = "if (!tile.empty) array_tile_pool_.terrainTiles.insert(tile.key);"
+              if stale in src:
+                  src = src.replace(
+                      stale,
+                      "if (tile.empty)\n            array_tile_pool_.terrainTiles.remove(tile.key);\n        else\n            array_tile_pool_.terrainTiles.insert(tile.key);",
+                  )
+              path.write_text(src, encoding="utf-8")
+              print("zoom fix applied")
+
+          check = path.read_text(encoding="utf-8")
+          assert "BEDROCKMAP_ZOOM_FIX_V2" in check, "marker missing after patch"
+          assert check.count("{") == check.count("}"), "brace mismatch after patch"
+          print("fix marker present, braces balanced")
+          PY
+          git --no-pager diff --stat 2>/dev/null || echo '(not a git checkout, skipped diff)'
+
       # ---------- 2. 基础构建工具 ----------
       - name: Install build tools
         run: |

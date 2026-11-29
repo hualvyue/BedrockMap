@@ -727,31 +727,23 @@ QSGNode* TerrainQuickItem::updateArrayPaintNode(QSGNode* oldNode, const MapCamer
     bool layersExhausted = false;
     const auto takeLayer = [&]() -> int {
         if (!array_tile_pool_.freeLayers.isEmpty()) return array_tile_pool_.freeLayers.takeLast();
+        // BEDROCKMAP_ZOOM_FIX_V2
+        // Reclaim only tiles that lie outside the visible window. A visible tile
+        // is either the level being drawn or the coarser fallback the shader
+        // samples while the requested level is still being baked, and the
+        // provider only re-delivers a tile after a view change: evicting one of
+        // them leaves a hole (or a fully checkered map, when the coarse fallback
+        // levels are reclaimed right after a zoom) that never heals by itself.
+        // When every layer is on screen the upload is deferred instead.
         auto victim = array_tile_pool_.tileLayers.end();
-        // Three-tier eviction. The key property is that a zoom transition never
-        // discards the coarse tiles the shader is currently using as fallback:
-        // after zooming in, fine tiles are still being baked and only the coarse
-        // levels already resident can draw the view. Evicting them all blanks the
-        // whole map until the fine tiles arrive.
-        //   pass 0: any tile outside the visible window (always safe).
-        //   pass 1: a visible tile of a non-target level (stale fallback).
-        //   pass 2: last resort, the oldest visible target-level tile, so the
-        //           LRU can still make room when every layer is on screen.
-        for (int pass = 0; pass < 3 && victim == array_tile_pool_.tileLayers.end(); ++pass) {
-            quint64 oldest = std::numeric_limits<quint64>::max();
-            for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {
-                // Residency is reset on every dimension or layer change, so every
-                // key belongs to the active view.
-                if (it.value() < 0 || array_tile_pool_.retiringLayers.contains(it.value())) continue;
-                const bool protectedTile = isProtected(it.key());
-                const bool targetLevel = it.key().lod == nextBlocksPerTexel;
-                if (pass == 0 && protectedTile) continue;
-                if (pass == 1 && protectedTile && targetLevel) continue;
-                const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);
-                if (lastUsed < oldest) {
-                    oldest = lastUsed;
-                    victim = it;
-                }
+        quint64 oldest = std::numeric_limits<quint64>::max();
+        for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {
+            if (it.value() < 0 || array_tile_pool_.retiringLayers.contains(it.value())) continue;
+            if (isProtected(it.key())) continue;
+            const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);
+            if (lastUsed < oldest) {
+                oldest = lastUsed;
+                victim = it;
             }
         }
         if (victim == array_tile_pool_.tileLayers.end()) {
