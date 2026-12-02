@@ -150,6 +150,36 @@ jobs:
           assert "BEDROCKMAP_ZOOM_FIX_V2" in check, "marker missing after patch"
           assert check.count("{") == check.count("}"), "brace mismatch after patch"
           print("fix marker present, braces balanced")
+
+          # --- Mali/Kirin GLES precision fix (idempotent) ---
+          # qsb cross-compiles #version 440 to GLES; without an explicit
+          # precision the Mali fragment shader defaults to mediump (~2048 int
+          # range), world coords overflow on zoom-in, hash mismatches ->
+          # checkerboard. highp is a no-op where already present.
+          HP = "// BEDROCKMAP_HIGHP_FIX"
+          HP_BODY = (HP + ": Mali GLES mediump overflows world coordinates on zoom-in.\\n"
+                     "precision highp float;\\nprecision highp int;\\n")
+          for rel in ("src/qml/shaders/terrainarray.frag", "src/qml/shaders/voxelrhi.frag"):
+              sp = pathlib.Path(rel)
+              if not sp.exists():
+                  print("WARN: shader missing: " + rel)
+                  continue
+              st = sp.read_text(encoding="utf-8")
+              if HP in st:
+                  print("highp already present: " + rel)
+                  continue
+              lines = st.split("\\n")
+              if lines and lines[0].startswith("#version"):
+                  insert_at = 1
+                  # keep #extension directives right after #version
+                  while insert_at < len(lines) and lines[insert_at].strip().startswith("#extension"):
+                      insert_at += 1
+                  lines.insert(insert_at, HP_BODY.rstrip("\\n"))
+                  sp.write_text("\\n".join(lines), encoding="utf-8")
+                  print("highp fix applied: " + rel)
+              else:
+                  print("WARN: no #version header in " + rel)
+          print("all shader precision fixes settled")
           PY
           git --no-pager diff --stat 2>/dev/null || echo '(not a git checkout, skipped diff)'
 
@@ -385,7 +415,9 @@ jobs:
 
           VERSION="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['android-version-name'])" "$BUILD_DIR/android-BedrockMap-deployment-settings.json")"
           mkdir -p dist
-          cp -f "$SIGNED" "dist/BedrockMap-${VERSION}-${ANDROID_ABI}.apk"
+          # -zoomfixed 后缀用于肉眼确认：只有 Apply zoom-in fix 步骤成功
+          # 打上补丁后才会走到这里，文件名带此标记即为修复版。
+          cp -f "$SIGNED" "dist/BedrockMap-${VERSION}-${ANDROID_ABI}-zoomfixed.apk"
           ls -lh dist/*.apk
 
       # ---------- 11. 上传产物 ----------
