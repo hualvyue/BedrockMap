@@ -62,55 +62,12 @@ jobs:
           import pathlib
           import sys
 
-          MARK = "BEDROCKMAP_ZOOM_FIX_V3"
-          path = pathlib.Path("src/qml/terrainquickitem.cpp")
-          src = path.read_text(encoding="utf-8")
+          # 1.8.0-beta1 moved the renderer from src/qml/ to src/quick/ and
+          # rewrote the tile pool. Detect the layout before patching so the same
+          # workflow works on both 1.6.x forks (V3) and 1.8.x forks (V4).
+          V4_RENDERER = pathlib.Path("src/quick/render/topdownrenderer.cpp")
 
-          NEW_LINES = [
-              "    const auto takeLayer = [&]() -> int {",
-              "        if (!array_tile_pool_.freeLayers.isEmpty()) return array_tile_pool_.freeLayers.takeLast();",
-              "        // BEDROCKMAP_ZOOM_FIX_V3",
-              "        // Three-tier eviction: first reclaim tiles outside the visible window,",
-              "        // then stale non-target fallback levels inside it, and only as a last",
-              "        // resort the oldest visible target-level tile. Passes 0 and 1 keep",
-              "        // the coarse fallback alive during zoom-in, while pass 2 guarantees",
-              "        // a full atlas can still recycle layers instead of stalling with an",
-              "        // all-checkerboard map.",
-              "        auto victim = array_tile_pool_.tileLayers.end();",
-              "        for (int pass = 0; pass < 3 && victim == array_tile_pool_.tileLayers.end(); ++pass) {",
-              "            quint64 oldest = std::numeric_limits<quint64>::max();",
-              "            for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {",
-              "                if (it.value() < 0 || array_tile_pool_.retiringLayers.contains(it.value())) continue;",
-              "                const bool visible = isProtected(it.key());",
-              "                const bool targetLevel = it.key().lod == nextBlocksPerTexel;",
-              "                if (pass == 0 && visible) continue;",
-              "                if (pass == 1 && visible && targetLevel) continue;",
-              "                const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);",
-              "                if (lastUsed < oldest) {",
-              "                    oldest = lastUsed;",
-              "                    victim = it;",
-              "                }",
-              "            }",
-              "        }",
-              "        if (victim == array_tile_pool_.tileLayers.end()) {",
-              "            layersExhausted = true;",
-              "            return -1;",
-              "        }",
-              "        const int retiredLayer = victim.value();",
-              "        array_tile_pool_.pageTableDirty = true;",
-              "        array_tile_pool_.uploadedTiles.remove(victim.key());",
-              "        array_tile_pool_.terrainTiles.remove(victim.key());",
-              "        array_tile_pool_.tileLayers.erase(victim);",
-              "        array_tile_pool_.layerLastUsed.remove(retiredLayer);",
-              "        array_tile_pool_.retiringLayers.insert(retiredLayer, array_tile_pool_.frameCounter);",
-              "        return -1;",
-              "    };"
-          ]
-          NEW_BLOCK = "\n".join(NEW_LINES) + "\n"
-
-
-          def patch_lambda(text):
-              anchor = "    const auto takeLayer = [&]() -> int {"
+          def patch_lambda(text, anchor, replacement):
               start = text.find(anchor)
               if start < 0:
                   return None, "anchor not found"
@@ -130,30 +87,143 @@ jobs:
               end = i + 1
               if text[end:end + 1] == ";":
                   end += 1
-              return text[:start] + NEW_BLOCK + text[end:], "replaced"
+              return text[:start] + replacement + text[end:], "replaced"
 
-
-          if MARK in src:
-              print("zoom fix already present -> skip")
+          if V4_RENDERER.exists():
+              # --- 1.8.0-beta1: three-tier eviction in TopDownRenderer ---
+              MARK = "BEDROCKMAP_ZOOM_FIX_V4"
+              path = V4_RENDERER
+              src = path.read_text(encoding="utf-8")
+              NEW_LINES = [
+                  "    const auto takeLayer = [&]() -> int {",
+                  "        if (!pool.freeLayers.isEmpty()) return pool.freeLayers.takeLast();",
+                  "        // A pending retirement already covers one waiting group.",
+                  "        if (pool.retiringLayers.size() > waitingGroups.size()) return -1;",
+                  "        // BEDROCKMAP_ZOOM_FIX_V4",
+                  "        // Three-tier LRU eviction: pass 0 reclaims tiles outside the visible",
+                  "        // window, pass 1 reclaims stale coarser fallback levels inside it,",
+                  "        // pass 2 (last resort) reclaims the oldest visible target-level tile.",
+                  "        // Keeping coarse fallbacks alive during zoom-in prevents the",
+                  "        // checkerboard, while pass 2 prevents an exhausted atlas from",
+                  "        // stalling with a permanently blank map.",
+                  "        if (!collected) {",
+                  "            for (int pass = 0; pass < 3 && candidates.isEmpty(); ++pass) {",
+                  "                for (auto it = pool.tileLayers.cbegin(); it != pool.tileLayers.cend(); ++it) {",
+                  "                    if (it.value() < 0) continue;",
+                  "                    const bool visible = inWindow(frame.request.regions, it.key());",
+                  "                    if (pass == 0 && visible) continue;",
+                  "                    if (pass == 1 && (!visible || it.key().lod == nextBlocksPerTexel)) continue;",
+                  "                    if (pass == 2 && !visible) continue;",
+                  "                    candidates.append({it.key(), pool.layerLastUsed[it.value()]});",
+                  "                }",
+                  "            }",
+                  "            std::make_heap(candidates.begin(), candidates.end(), newer);",
+                  "            collected = true;",
+                  "        }",
+                  "        while (!candidates.isEmpty()) {",
+                  "            std::pop_heap(candidates.begin(), candidates.end(), newer);",
+                  "            const auto candidate = candidates.takeLast();",
+                  "            if (!pool.tileLayers.contains(candidate.key)) continue;",
+                  "            pool.clearPage(candidate.key);",
+                  "            pool.retiringLayers.insert(pool.tileLayers.take(candidate.key), pool.frameCounter);",
+                  "            return -1;",
+                  "        }",
+                  "        layersExhausted = true;",
+                  "        return -1;",
+                  "    };"
+              ]
+              NEW_BLOCK = "\n".join(NEW_LINES) + "\n"
+              if MARK in src:
+                  print("V4 zoom fix already present -> skip")
+              else:
+                  patched, message = patch_lambda(src, "    const auto takeLayer = [&]() -> int {", NEW_BLOCK)
+                  if patched is None:
+                      print("ERROR: cannot patch V4 takeLayer (" + message + ")")
+                      sys.exit(1)
+                  path.write_text(patched, encoding="utf-8")
+                  print("V4 zoom fix applied")
+              check = path.read_text(encoding="utf-8")
+              assert MARK in check, "V4 marker missing after patch"
+              assert check.count("{") == check.count("}"), "brace mismatch after V4 patch"
+              SHADERS = (
+                  "src/quick/shaders/terrain_common.glsl",
+                  "src/quick/shaders/terrainarray.frag",
+                  "src/quick/shaders/terrainarray.vert",
+                  "src/quick/shaders/oblique.frag",
+                  "src/quick/shaders/voxelrhi.frag",
+                  "src/quick/shaders/voxelrhi.vert",
+                  "src/quick/shaders/voxeloverlay.vert",
+              )
           else:
-              patched, message = patch_lambda(src)
-              if patched is None:
-                  print("ERROR: cannot patch takeLayer (" + message + ")")
-                  sys.exit(1)
-              src = patched
-              stale = "if (!tile.empty) array_tile_pool_.terrainTiles.insert(tile.key);"
-              if stale in src:
-                  src = src.replace(
-                      stale,
-                      "if (tile.empty)\n            array_tile_pool_.terrainTiles.remove(tile.key);\n        else\n            array_tile_pool_.terrainTiles.insert(tile.key);",
-                  )
-              path.write_text(src, encoding="utf-8")
-              print("zoom fix applied")
+              # --- 1.6.x: three-tier eviction in TerrainQuickItem ---
+              MARK = "BEDROCKMAP_ZOOM_FIX_V3"
+              path = pathlib.Path("src/qml/terrainquickitem.cpp")
+              src = path.read_text(encoding="utf-8")
 
-          check = path.read_text(encoding="utf-8")
-          assert "BEDROCKMAP_ZOOM_FIX_V3" in check, "marker missing after patch"
-          assert check.count("{") == check.count("}"), "brace mismatch after patch"
-          print("fix marker present, braces balanced")
+              NEW_LINES = [
+                  "    const auto takeLayer = [&]() -> int {",
+                  "        if (!array_tile_pool_.freeLayers.isEmpty()) return array_tile_pool_.freeLayers.takeLast();",
+                  "        // BEDROCKMAP_ZOOM_FIX_V3",
+                  "        // Three-tier eviction: first reclaim tiles outside the visible window,",
+                  "        // then stale non-target fallback levels inside it, and only as a last",
+                  "        // resort the oldest visible target-level tile. Passes 0 and 1 keep",
+                  "        // the coarse fallback alive during zoom-in, while pass 2 guarantees",
+                  "        // a full atlas can still recycle layers instead of stalling with an",
+                  "        // all-checkerboard map.",
+                  "        auto victim = array_tile_pool_.tileLayers.end();",
+                  "        for (int pass = 0; pass < 3 && victim == array_tile_pool_.tileLayers.end(); ++pass) {",
+                  "            quint64 oldest = std::numeric_limits<quint64>::max();",
+                  "            for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {",
+                  "                if (it.value() < 0 || array_tile_pool_.retiringLayers.contains(it.value())) continue;",
+                  "                const bool visible = isProtected(it.key());",
+                  "                const bool targetLevel = it.key().lod == nextBlocksPerTexel;",
+                  "                if (pass == 0 && visible) continue;",
+                  "                if (pass == 1 && visible && targetLevel) continue;",
+                  "                const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);",
+                  "                if (lastUsed < oldest) {",
+                  "                    oldest = lastUsed;",
+                  "                    victim = it;",
+                  "                }",
+                  "            }",
+                  "        }",
+                  "        if (victim == array_tile_pool_.tileLayers.end()) {",
+                  "            layersExhausted = true;",
+                  "            return -1;",
+                  "        }",
+                  "        const int retiredLayer = victim.value();",
+                  "        array_tile_pool_.pageTableDirty = true;",
+                  "        array_tile_pool_.uploadedTiles.remove(victim.key());",
+                  "        array_tile_pool_.terrainTiles.remove(victim.key());",
+                  "        array_tile_pool_.tileLayers.erase(victim);",
+                  "        array_tile_pool_.layerLastUsed.remove(retiredLayer);",
+                  "        array_tile_pool_.retiringLayers.insert(retiredLayer, array_tile_pool_.frameCounter);",
+                  "        return -1;",
+                  "    };"
+              ]
+              NEW_BLOCK = "\n".join(NEW_LINES) + "\n"
+              if MARK in src:
+                  print("V3 zoom fix already present -> skip")
+              else:
+                  patched, message = patch_lambda(src, "    const auto takeLayer = [&]() -> int {", NEW_BLOCK)
+                  if patched is None:
+                      print("ERROR: cannot patch V3 takeLayer (" + message + ")")
+                      sys.exit(1)
+                  src = patched
+                  stale = "if (!tile.empty) array_tile_pool_.terrainTiles.insert(tile.key);"
+                  if stale in src:
+                      src = src.replace(
+                          stale,
+                          "if (tile.empty)\n            array_tile_pool_.terrainTiles.remove(tile.key);\n        else\n            array_tile_pool_.terrainTiles.insert(tile.key);",
+                      )
+                  path.write_text(src, encoding="utf-8")
+                  print("V3 zoom fix applied")
+              check = path.read_text(encoding="utf-8")
+              assert MARK in check, "V3 marker missing after patch"
+              assert check.count("{") == check.count("}"), "brace mismatch after V3 patch"
+              SHADERS = (
+                  "src/qml/shaders/terrainarray.frag",
+                  "src/qml/shaders/voxelrhi.frag",
+              )
 
           # --- Mali/Kirin GLES precision fix (idempotent) ---
           # qsb cross-compiles #version 440 to GLES; without an explicit
@@ -163,7 +233,7 @@ jobs:
           HP = "// BEDROCKMAP_HIGHP_FIX"
           HP_BODY = (HP + ": Mali GLES mediump overflows world coordinates on zoom-in.\n"
                      "precision highp float;\nprecision highp int;\n")
-          for rel in ("src/qml/shaders/terrainarray.frag", "src/qml/shaders/voxelrhi.frag"):
+          for rel in SHADERS:
               sp = pathlib.Path(rel)
               if not sp.exists():
                   print("WARN: shader missing: " + rel)
@@ -182,7 +252,10 @@ jobs:
                   sp.write_text("\n".join(lines), encoding="utf-8")
                   print("highp fix applied: " + rel)
               else:
-                  print("WARN: no #version header in " + rel)
+                  # Included .glsl fragments have no #version header; a leading
+                  # precision declaration is valid after the includer's #version.
+                  sp.write_text(HP_BODY + st, encoding="utf-8")
+                  print("highp fix applied (include): " + rel)
           print("all shader precision fixes settled")
 
           # --- Qt 6.10+ qmltyperegistrar base-type fix ---
