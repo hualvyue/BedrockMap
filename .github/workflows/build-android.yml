@@ -1,0 +1,469 @@
+name: Build Android APK (arm64-v8a)
+
+# Fork 后即可直接使用：
+#   - 推送任意分支 / 手动 workflow_dispatch / 打 v* 标签 都会触发
+#   - 未配置签名 secrets 时自动用临时 keystore 签名（可安装测试，但不能覆盖安装，每次签名不同）
+#   - 配置 secrets 后产出正式签名 APK，并在 v* 标签时自动创建 Release
+#
+# 需要在仓库 Settings -> Secrets and variables -> Actions 里配置（可选）：
+#   BEDROCKMAP_KEYSTORE_B64          : 你的 .jks 文件的 base64 内容
+#                                      生成：base64 -w0 bedrockmap.jks
+#   BEDROCKMAP_KEYSTORE_CREDENTIALS  : 一个 properties 文件的完整内容：
+#                                      storePassword=你的store密码
+#                                      keyPassword=你的key密码
+#   BEDROCKMAP_KEYSTORE_ALIAS        : 别名（可选，默认 bedrockmap）
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 版本集中在这里，方便按实际工具链微调
+  QT_VERSION: '6.11.1'          # 与 scripts/build_android.ps1 默认一致；按需改
+  QT_MODULES: 'qtshadertools'   # 只需 addon 模块；qtsvg/qttools 属 Essentials，随主包自带
+  ANDROID_COMPILE_SDK: '37.0'   # 与 CMakeLists.txt / build_android.ps1 一致；SDK 平台目录即 android-37.0
+  BEDROCKMAP_ANDROID_PLATFORM: 'android-28'   # NDK 目标平台（脚本默认 android-28）
+  ANDROID_ABI: 'arm64-v8a'
+  # NDK 版本：留空则使用 setup-android 安装的默认（最新）版本；
+  # 若 Qt 报 "NDK version not supported"，按提示填具体版本，如 '30.0.1234567'
+  # （build_android.ps1 本地用的是 r30）
+  NDK_VERSION: ''
+  BUILD_DIR: 'build_android_rls'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # ---------- 1. 源码（含子模块 bedrock-level） ----------
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      # ---------- 1b. 自动打上“放大后地图变棋盘格”的修复（幂等） ----------
+      # 手机上手工改 C++ 很容易漏改，所以由 CI 直接改源码：
+      #   - 已含修复标记 -> 跳过
+      #   - 否则整段替换 takeLayer 驱逐逻辑（原版 / 上一版修复都能覆盖）
+      #   - 找不到锚点则直接失败，绝不产出一个“其实没修”的包
+      - name: Apply zoom-in fix (idempotent)
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import sys
+
+          MARK = "BEDROCKMAP_ZOOM_FIX_V3"
+          path = pathlib.Path("src/qml/terrainquickitem.cpp")
+          src = path.read_text(encoding="utf-8")
+
+          NEW_LINES = [
+              "    const auto takeLayer = [&]() -> int {",
+              "        if (!array_tile_pool_.freeLayers.isEmpty()) return array_tile_pool_.freeLayers.takeLast();",
+              "        // BEDROCKMAP_ZOOM_FIX_V3",
+              "        // Three-tier eviction: first reclaim tiles outside the visible window,",
+              "        // then stale non-target fallback levels inside it, and only as a last",
+              "        // resort the oldest visible target-level tile. Passes 0 and 1 keep",
+              "        // the coarse fallback alive during zoom-in, while pass 2 guarantees",
+              "        // a full atlas can still recycle layers instead of stalling with an",
+              "        // all-checkerboard map.",
+              "        auto victim = array_tile_pool_.tileLayers.end();",
+              "        for (int pass = 0; pass < 3 && victim == array_tile_pool_.tileLayers.end(); ++pass) {",
+              "            quint64 oldest = std::numeric_limits<quint64>::max();",
+              "            for (auto it = array_tile_pool_.tileLayers.begin(); it != array_tile_pool_.tileLayers.end(); ++it) {",
+              "                if (it.value() < 0 || array_tile_pool_.retiringLayers.contains(it.value())) continue;",
+              "                const bool visible = isProtected(it.key());",
+              "                const bool targetLevel = it.key().lod == nextBlocksPerTexel;",
+              "                if (pass == 0 && visible) continue;",
+              "                if (pass == 1 && visible && targetLevel) continue;",
+              "                const quint64 lastUsed = array_tile_pool_.layerLastUsed.value(it.value(), 0);",
+              "                if (lastUsed < oldest) {",
+              "                    oldest = lastUsed;",
+              "                    victim = it;",
+              "                }",
+              "            }",
+              "        }",
+              "        if (victim == array_tile_pool_.tileLayers.end()) {",
+              "            layersExhausted = true;",
+              "            return -1;",
+              "        }",
+              "        const int retiredLayer = victim.value();",
+              "        array_tile_pool_.pageTableDirty = true;",
+              "        array_tile_pool_.uploadedTiles.remove(victim.key());",
+              "        array_tile_pool_.terrainTiles.remove(victim.key());",
+              "        array_tile_pool_.tileLayers.erase(victim);",
+              "        array_tile_pool_.layerLastUsed.remove(retiredLayer);",
+              "        array_tile_pool_.retiringLayers.insert(retiredLayer, array_tile_pool_.frameCounter);",
+              "        return -1;",
+              "    };"
+          ]
+          NEW_BLOCK = "\n".join(NEW_LINES) + "\n"
+
+
+          def patch_lambda(text):
+              anchor = "    const auto takeLayer = [&]() -> int {"
+              start = text.find(anchor)
+              if start < 0:
+                  return None, "anchor not found"
+              brace = text.find("{", start)
+              depth = 0
+              i = brace
+              while i < len(text):
+                  if text[i] == "{":
+                      depth += 1
+                  elif text[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          break
+                  i += 1
+              if depth != 0:
+                  return None, "unbalanced braces"
+              end = i + 1
+              if text[end:end + 1] == ";":
+                  end += 1
+              return text[:start] + NEW_BLOCK + text[end:], "replaced"
+
+
+          if MARK in src:
+              print("zoom fix already present -> skip")
+          else:
+              patched, message = patch_lambda(src)
+              if patched is None:
+                  print("ERROR: cannot patch takeLayer (" + message + ")")
+                  sys.exit(1)
+              src = patched
+              stale = "if (!tile.empty) array_tile_pool_.terrainTiles.insert(tile.key);"
+              if stale in src:
+                  src = src.replace(
+                      stale,
+                      "if (tile.empty)\n            array_tile_pool_.terrainTiles.remove(tile.key);\n        else\n            array_tile_pool_.terrainTiles.insert(tile.key);",
+                  )
+              path.write_text(src, encoding="utf-8")
+              print("zoom fix applied")
+
+          check = path.read_text(encoding="utf-8")
+          assert "BEDROCKMAP_ZOOM_FIX_V3" in check, "marker missing after patch"
+          assert check.count("{") == check.count("}"), "brace mismatch after patch"
+          print("fix marker present, braces balanced")
+
+          # --- Mali/Kirin GLES precision fix (idempotent) ---
+          # qsb cross-compiles #version 440 to GLES; without an explicit
+          # precision the Mali fragment shader defaults to mediump (~2048 int
+          # range), world coords overflow on zoom-in, hash mismatches ->
+          # checkerboard. highp is a no-op where already present.
+          HP = "// BEDROCKMAP_HIGHP_FIX"
+          HP_BODY = (HP + ": Mali GLES mediump overflows world coordinates on zoom-in.\n"
+                     "precision highp float;\nprecision highp int;\n")
+          for rel in ("src/qml/shaders/terrainarray.frag", "src/qml/shaders/voxelrhi.frag"):
+              sp = pathlib.Path(rel)
+              if not sp.exists():
+                  print("WARN: shader missing: " + rel)
+                  continue
+              st = sp.read_text(encoding="utf-8")
+              if HP in st:
+                  print("highp already present: " + rel)
+                  continue
+              lines = st.split("\n")
+              if lines and lines[0].startswith("#version"):
+                  insert_at = 1
+                  # keep #extension directives right after #version
+                  while insert_at < len(lines) and lines[insert_at].strip().startswith("#extension"):
+                      insert_at += 1
+                  lines.insert(insert_at, HP_BODY.rstrip("\n"))
+                  sp.write_text("\n".join(lines), encoding="utf-8")
+                  print("highp fix applied: " + rel)
+              else:
+                  print("WARN: no #version header in " + rel)
+          print("all shader precision fixes settled")
+
+          # --- Qt 6.10+ qmltyperegistrar base-type fix ---
+          # WorldListModel is exposed to QML via QML_FOREIGN(WorldListModel),
+          # but its base WorldMetadataListModel has no Q_OBJECT, so moc never
+          # emits a metatype for it. qmltyperegistrar then aborts with
+          # "WorldMetadataListModel is used as base type but cannot be found".
+          # Adding Q_OBJECT is harmless on older Qt and idempotent here.
+          QMARK = "BEDROCKMAP_QML_BASE_FIX"
+          qhdr = pathlib.Path("src/include/model/worldlistmodel.h")
+          if qhdr.exists():
+              qtext = qhdr.read_text(encoding="utf-8")
+              if QMARK in qtext:
+                  print("QML base-type fix already present -> skip")
+              else:
+                  decl = "class WorldMetadataListModel : public QAbstractListModel {"
+                  if decl not in qtext:
+                      print("ERROR: cannot find WorldMetadataListModel declaration")
+                      sys.exit(1)
+                  qtext = qtext.replace(
+                      decl,
+                      decl + "\n    // " + QMARK + ": expose metatype for qmltyperegistrar.\n    Q_OBJECT",
+                      1,
+                  )
+                  qhdr.write_text(qtext, encoding="utf-8")
+                  print("QML base-type fix applied (Q_OBJECT on WorldMetadataListModel)")
+          else:
+              print("WARN: worldlistmodel.h not found, QML base-type fix skipped")
+          PY
+          git --no-pager diff --stat 2>/dev/null || echo '(not a git checkout, skipped diff)'
+
+      # ---------- 2. 基础构建工具 ----------
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build build-essential
+
+      # ---------- 3. JDK 17（build.gradle 要求 Java 17） ----------
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # ---------- 4. Android SDK / NDK / Build-Tools ----------
+      # packages 显式声明为 platform-tools，跳过已下架的 legacy "tools" 包
+      # （setup-android@v3 默认会装 tools，导致 sdkmanager 退出码 1）
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK packages
+        env:
+          NDK_VERSION: ${{ env.NDK_VERSION }}
+        run: |
+          set -e
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+          # 平台包：API 37 的准确包名是 platforms;android-37.0（ANDROID_COMPILE_SDK=37.0）。
+          # 依次尝试 default / channel 0..3，装不上就打印可用列表便于诊断。
+          install_pkg() {
+            local pkg="$1"
+            if sdkmanager --install "$pkg" >/dev/null 2>&1; then
+              echo "installed: $pkg"; return 0
+            fi
+            for ch in 0 1 2 3; do
+              if sdkmanager --channel=$ch --install "$pkg" >/dev/null 2>&1; then
+                echo "installed (channel $ch): $pkg"; return 0
+              fi
+            done
+            echo "FAILED to install: $pkg"
+            sdkmanager --list 2>/dev/null | grep -iE "android-37|ndk;30|build-tools;37" | head -30 || true
+            return 1
+          }
+
+          install_pkg "platforms;android-${ANDROID_COMPILE_SDK}"
+          install_pkg "build-tools;${ANDROID_COMPILE_SDK}.0" || true
+          if [ -n "$NDK_VERSION" ]; then
+            echo "Installing requested NDK: $NDK_VERSION"
+            install_pkg "ndk;${NDK_VERSION}"
+          fi
+
+          echo "=== installed platforms ==="
+          ls -1 "$ANDROID_SDK_ROOT/platforms" || true
+          echo "=== installed ndk ==="
+          ls -1 "$ANDROID_SDK_ROOT/ndk" || true
+
+      # ---------- 5. Qt：host 工具 + android 库 ----------
+      # host 安装提供 androiddeployqt / qsb / lupdate；android 安装提供交叉编译库
+      # 注意：Qt 6.8+ 的 Linux 桌面 arch 名为 linux_gcc_64（旧版是 gcc_64）
+      - name: Install Qt (host tools)
+        id: qt_host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: ${{ env.QT_MODULES }}
+          dir: ${{ runner.temp }}/QtHost
+          cache: true
+
+      # 注意：这里不能用 install-qt-action。
+      # Qt 6.8 起 android 包从 linux_x64/android 搬到了 all_os/android，
+      # 而 action 固定传 host=linux 给 aqt，aqt 只会去查旧路径（最高 6.6.x），
+      # 于是报 "No available Qt version found"。直接用 aqt 传 host=all_os 才能解析到 6.11.x。
+      - name: Install Qt (android arm64-v8a)
+        env:
+          ANDROID_QT_DIR: ${{ runner.temp }}/QtAndroid
+        run: |
+          set -e
+          # 固定用系统的 python3（Ubuntu 24.04 上是 3.12）：
+          # 上一步 install-qt-action 可能装了更新的 Python 并改了 PATH，
+          # aqtinstall/py7zr 在过新的 Python 上容易出问题。
+          PY=/usr/bin/python3
+          $PY -m pip --version >/dev/null 2>&1 || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq python3-pip
+          }
+          pip_install() {
+            $PY -m pip install --quiet "$@" 2>/dev/null \
+              || $PY -m pip install --quiet --break-system-packages "$@" 2>/dev/null \
+              || $PY -m pip install --quiet --user --break-system-packages "$@"
+          }
+          pip_install "aqtinstall==3.3.0"
+
+          # host=all_os 是 Qt6 android 包的正确仓库根；arch 仍为 android_arm64_v8a
+          # -b 固定官方源，避免 aqt 分配到不稳定镜像（如 ftp.jaist.ac.jp）导致下载超时；
+          # 失败重试一次，aqt 会跳过已完成的归档。
+          install_android_qt() {
+            $PY -m aqt install-qt all_os android "$QT_VERSION" android_arm64_v8a \
+              --outputdir "$ANDROID_QT_DIR" \
+              --modules "$QT_MODULES" \
+              --base https://download.qt.io \
+              --timeout 60
+          }
+          install_android_qt || { echo "first attempt failed, retrying..."; install_android_qt; }
+
+          echo "=== installed tree ==="
+          ls -1 "$ANDROID_QT_DIR"
+          QT_A="$ANDROID_QT_DIR/$QT_VERSION/android_arm64_v8a"
+          echo "QT_ANDROID=$QT_A" >> "$GITHUB_ENV"
+          test -f "$QT_A/bin/qt-cmake" || { echo "android qt-cmake missing under $QT_A"; ls -1 "$ANDROID_QT_DIR/$QT_VERSION" || true; exit 1; }
+
+      - name: Resolve toolchain paths
+        env:
+          NDK_VERSION: ${{ env.NDK_VERSION }}
+          QT_HOST_OUT: ${{ steps.qt_host.outputs.qt-root-dir }}
+        run: |
+          # host 用 action 输出的真实安装目录，兜底按 version/arch 推断；
+          # android 目录由上一步写入 GITHUB_ENV（aqt 安装布局固定为 version/arch）
+          QT_HOST="${QT_HOST_OUT:-${RUNNER_TEMP}/QtHost/${QT_VERSION}/linux_gcc_64}"
+          QT_ANDROID="${QT_ANDROID:-${RUNNER_TEMP}/QtAndroid/${QT_VERSION}/android_arm64_v8a}"
+          ANDROID_SDK="${ANDROID_SDK_ROOT}"
+          if [ -n "$NDK_VERSION" ] && [ -d "${ANDROID_SDK}/ndk/${NDK_VERSION}" ]; then
+            NDK_ROOT="${ANDROID_SDK}/ndk/${NDK_VERSION}"
+          else
+            NDK_ROOT="$(ls -d "${ANDROID_SDK}/ndk/"* 2>/dev/null | sort -V | tail -1)"
+          fi
+
+          echo "QT_HOST=$QT_HOST"
+          echo "QT_ANDROID=$QT_ANDROID"
+          echo "ANDROID_SDK=$ANDROID_SDK"
+          echo "NDK_ROOT=$NDK_ROOT"
+          echo "NDK version: $(basename "$NDK_ROOT" 2>/dev/null || echo unknown)"
+
+          test -x "$QT_HOST/bin/androiddeployqt" || { echo "androiddeployqt not found"; exit 1; }
+          test -f "$QT_ANDROID/bin/qt-cmake" || { echo "qt-cmake (android) not found"; exit 1; }
+          [ -n "$NDK_ROOT" ] || { echo "No Android NDK found"; exit 1; }
+
+          echo "QT_HOST=$QT_HOST" >> "$GITHUB_ENV"
+          echo "QT_ANDROID=$QT_ANDROID" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "QT_ROOT=$QT_ANDROID" >> "$GITHUB_ENV"
+          echo "QT_HOST_PATH=$QT_HOST" >> "$GITHUB_ENV"
+
+      # ---------- 6. 签名：优先用 secrets，否则生成临时 keystore ----------
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.BEDROCKMAP_KEYSTORE_B64 }}
+          KEYSTORE_CREDENTIALS: ${{ secrets.BEDROCKMAP_KEYSTORE_CREDENTIALS }}
+          KEYSTORE_ALIAS: ${{ secrets.BEDROCKMAP_KEYSTORE_ALIAS }}
+        run: |
+          set -e
+          JKS="$PWD/ci-keystore.jks"
+          PROPS="$PWD/ci-keystore.properties"
+          ALIAS="${KEYSTORE_ALIAS:-bedrockmap}"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_CREDENTIALS" ]; then
+            echo "Using signing keystore from secrets."
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$JKS"
+            printf '%s' "$KEYSTORE_CREDENTIALS" > "$PROPS"
+          else
+            echo "No signing secrets found -> generating a temporary self-signed keystore."
+            keytool -genkeypair -v -keystore "$JKS" -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass bedrockmap -keypass bedrockmap \
+              -dname "CN=BedrockMap CI, OU=CI, O=BedrockMap, L=NA, ST=NA, C=NA" >/dev/null
+            printf 'storePassword=bedrockmap\nkeyPassword=bedrockmap\n' > "$PROPS"
+          fi
+
+          echo "BEDROCKMAP_KEYSTORE_PATH=$JKS" >> "$GITHUB_ENV"
+          echo "BEDROCKMAP_KEYSTORE_CREDENTIALS=$PROPS" >> "$GITHUB_ENV"
+          echo "BEDROCKMAP_KEYSTORE_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+
+      # ---------- 7. CMake 配置 + 编译 arm64 native 库 ----------
+      - name: Configure & build native library
+        run: |
+          "$QT_ANDROID/bin/qt-cmake" \
+            -S . -B "$BUILD_DIR" -G Ninja \
+            -DQT_HOST_PATH="$QT_HOST_PATH" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DANDROID_ABI="$ANDROID_ABI" \
+            -DANDROID_PLATFORM="$BEDROCKMAP_ANDROID_PLATFORM" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBEDROCKMAP_FULL_DEBUG=OFF \
+            -DBEDROCKMAP_ANDROID_COMPILE_SDK="$ANDROID_COMPILE_SDK" \
+            -DBEDROCKMAP_ANDROID_COMPRESS_LIBS=ON \
+            -DQT_ANDROID_DEPLOYMENT_TYPE=Release \
+            -DQT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON \
+            -UBEDROCKMAP_VERSION_SUFFIX
+          cmake --build "$BUILD_DIR" --target BedrockMap --parallel $(nproc)
+
+      # ---------- 8. androiddeployqt 生成 Gradle 工程 ----------
+      - name: Deploy Qt runtime
+        run: |
+          DEPLOY="$BUILD_DIR/android-build"
+          mkdir -p "$DEPLOY/libs/$ANDROID_ABI"
+          cp -f "$BUILD_DIR/libBedrockMap_${ANDROID_ABI}.so" "$DEPLOY/libs/$ANDROID_ABI/"
+          "$QT_HOST/bin/androiddeployqt" \
+            --input "$BUILD_DIR/android-BedrockMap-deployment-settings.json" \
+            --output "$DEPLOY" \
+            --android-platform "android-$ANDROID_COMPILE_SDK" \
+            --jdk "$JAVA_HOME" \
+            --release
+
+      # ---------- 9. Gradle 打包、对齐、签名 ----------
+      - name: Assemble signed APK
+        run: |
+          DEPLOY="$BUILD_DIR/android-build"
+          cd "$DEPLOY"
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace \
+            -PbedrockmapNdkPath="$ANDROID_NDK_ROOT" \
+            -PlegacyPackaging=true \
+            assembleRelease
+
+      # ---------- 10. 校验并把 APK 放进 dist/ ----------
+      - name: Verify & collect APK
+        run: |
+          set -e
+          BUILD_TOOLS="$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -1)"
+          SIGNED="$BUILD_DIR/android-build/build/outputs/apk/release/android-build-release.apk"
+          test -f "$SIGNED" || { echo "Signed APK not found"; exit 1; }
+
+          # 校验：对齐 + 签名
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 "$SIGNED"
+          "$BUILD_TOOLS/apksigner" verify "$SIGNED"
+
+          VERSION="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['android-version-name'])" "$BUILD_DIR/android-BedrockMap-deployment-settings.json")"
+          mkdir -p dist
+          # -zoomfixed 后缀用于肉眼确认：只有 Apply zoom-in fix 步骤成功
+          # 打上补丁后才会走到这里，文件名带此标记即为修复版。
+          cp -f "$SIGNED" "dist/BedrockMap-${VERSION}-${ANDROID_ABI}-zoomfixed.apk"
+          ls -lh dist/*.apk
+
+      # ---------- 11. 上传产物 ----------
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BedrockMap-${{ env.ANDROID_ABI }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # ---------- 12. 打 v* 标签时创建 Release ----------
+      - name: Publish Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          generate_release_notes: true
