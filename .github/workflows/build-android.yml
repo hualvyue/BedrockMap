@@ -365,31 +365,43 @@ jobs:
           else:
               print("WARN: terrainarray.frag missing, diag skipped")
 
-          # --- Cap the index-overview texture for Mali-G57 (idempotent) ---
-          # overviewOrEmpty() draws emptyColor(world) when the overview texture
-          # cannot be allocated. 4096x4096 RGBA8 is 64 MiB in shared memory on
-          # Kirin 820E; 1024 is 4 MiB and still sharper than the screen region
-          # shown at overview zoom. UVs are normalized by overviewChunks, so
-          # lowering the side does not change world-to-UV mapping.
-          OMARK = "BEDROCKMAP_OVERVIEW_SIZE_FIX"
+          # --- Mali-G57 texture stability (idempotent) ---
+          # Diagnostics: white = uOverview alpha 0, red = uPageTable 0x80 unset,
+          # cyan = valid page table + color + surface but MISSING_CHUNK. Two
+          # render-thread hazards explain this on Kirin 820E / Mali-G57:
+          #  1) resizeOverview() replaces the QRhiTexture on every overview
+          #     toggle (1x1 <-> 1024x1024). Qt Quick can keep sampling the
+          #     stale 1x1 texture whose alpha is 0 -> all white.
+          #  2) incremental dirty-rect uploads into the 6-layer page-table
+          #     texture array can be lost on Mali -> resident bit missing ->
+          #     all red. Uploading the whole page table (6 * 256 * 256 * 4 =
+          #     1.5 MiB) on each render is cheap and avoids stale slices.
+          SMARK = "BEDROCKMAP_MALI_TEX_FIX"
           trender = pathlib.Path("src/quick/render/topdownrenderer.cpp")
           if trender.exists():
               ttext = trender.read_text(encoding="utf-8")
-              oanchor = "int side = std::min(overview.image.width(), rhi->resourceLimit(QRhi::TextureSizeMax));"
-              if OMARK in ttext:
-                  print("overview size fix already present -> skip")
-              elif oanchor in ttext:
-                  ttext = ttext.replace(
-                      oanchor,
-                      "int side = std::min(std::min(overview.image.width(), rhi->resourceLimit(QRhi::TextureSizeMax)), 1024); // " + OMARK,
-                      1,
-                  )
-                  trender.write_text(ttext, encoding="utf-8")
-                  print("overview size fix applied")
+              if SMARK in ttext:
+                  print("Mali texture stability fix already present -> skip")
               else:
-                  print("WARN: overview size anchor not found")
+                  replacements = [
+                      ("auto overview = allocate({1, 1}, 1);",
+                       "auto overview = allocate({1024, 1024}, 1); // " + SMARK),
+                      ("overviewTexture->resizeOverview(rhi, 1)",
+                       "overviewTexture->resizeOverview(rhi, 1024)"),
+                      ("int side = std::min(overview.image.width(), rhi->resourceLimit(QRhi::TextureSizeMax));",
+                       "int side = 1024; // " + SMARK),
+                      ("pool.uploadPages(*array_gpu_.pageTable);",
+                       "pool.resetPages = true; // " + SMARK + "\n    pool.uploadPages(*array_gpu_.pageTable);"),
+                  ]
+                  for old, new in replacements:
+                      if old not in ttext:
+                          print("ERROR: Mali texture anchor missing: " + old)
+                          sys.exit(1)
+                      ttext = ttext.replace(old, new, 1)
+                  trender.write_text(ttext, encoding="utf-8")
+                  print("Mali texture stability fix applied")
           else:
-              print("WARN: topdownrenderer.cpp missing, overview size fix skipped")
+              print("WARN: topdownrenderer.cpp missing, Mali texture fix skipped")
 
           # --- Qt 6.10+ qmltyperegistrar base-type fix ---
           # WorldListModel is exposed to QML via QML_FOREIGN(WorldListModel),
