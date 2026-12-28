@@ -304,11 +304,64 @@ jobs:
                '        // available as an explicit override because some Android drivers fail\n'
                '        // to create the surface used by QQuickRhiItem.\n'
                '        if (backend == QStringLiteral("automatic") || backend == QStringLiteral("d3d11")) backend = QStringLiteral("opengl");',
-               '        // BEDROCKMAP_ANDROID_CHIP_BACKEND: Qt 6.11 QRhi OpenGL ES loses terrain\n'
-               '        // page-table / overview residency on Kirin and Snapdragon SoCs; Vulkan\n'
-               '        // is verified working. Other chips keep OpenGL ES. Settings can override.\n'
+               '        // BEDROCKMAP_SAFE_GL_DIAG: keep OpenGL ES as the automatic default to\n'
+               '        // recover startup; Vulkan remains selectable in Settings.\n'
                '        if (backend == QStringLiteral("automatic") || backend == QStringLiteral("d3d11"))\n'
-               '            backend = androidPrefersVulkan() ? QStringLiteral("vulkan") : QStringLiteral("opengl");')
+               '            backend = QStringLiteral("opengl");')
+
+          # 7b. Boot trace (visible without root) + QML load error reporting
+          edit('src/quick/main.cpp',
+               '#include <QGuiApplication>\n',
+               '#include <QGuiApplication>\n'
+               '#include <QDir>\n'
+               '#include <QFile>\n'
+               '#include <QStandardPaths>\n')
+
+          edit('src/quick/main.cpp',
+               '    void setupGraphicsBackend() {',
+               '    // BEDROCKMAP_BOOT_TRACE: write startup checkpoints to App external Documents.\n'
+               '    void bootTrace(const char* step) {\n'
+               '        const QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)\n'
+               '                            + QStringLiteral("/BedrockMap");\n'
+               '        if (dir.isEmpty()) return;\n'
+               '        QDir().mkpath(dir);\n'
+               '        QFile f(dir + QStringLiteral("/boot-trace.txt"));\n'
+               '        if (f.open(QIODevice::WriteOnly | QIODevice::Append)) {\n'
+               '            f.write(QByteArray(step) + "\\n");\n'
+               '        }\n'
+               '    }\n\n'
+               '    void setupGraphicsBackend() {')
+
+          edit('src/quick/main.cpp',
+               '    QGuiApplication app(argc, argv);\n',
+               '    QGuiApplication app(argc, argv);\n'
+               '    bootTrace("1 app");\n')
+
+          edit('src/quick/main.cpp',
+               '    setupGraphicsBackend();\n',
+               '    setupGraphicsBackend();\n'
+               '    bootTrace(("3 backend=" + QByteArray(qgetenv("QSG_RHI_BACKEND"))).constData());\n')
+
+          edit('src/quick/main.cpp',
+               '    appContext.initialize(app);\n',
+               '    appContext.initialize(app);\n'
+               '    bootTrace("4 context");\n')
+
+          edit('src/quick/main.cpp',
+               '    engine.loadFromModule("BedrockMap", "Main");\n'
+               '    if (engine.rootObjects().isEmpty()) return 1;',
+               '    bootTrace("5 qml load start");\n'
+               '    engine.loadFromModule("BedrockMap", "Main");\n'
+               '    if (engine.rootObjects().isEmpty()) {\n'
+               '        bootTrace("6 qml FAIL (see logcat for QQml errors)");\n'
+               '        return 1;\n'
+               '    }\n'
+               '    bootTrace("6 qml OK");')
+
+          edit('src/quick/main.cpp',
+               '    return app.exec();\n',
+               '    bootTrace("7 exec");\n'
+               '    return app.exec();\n')
 
           # 8. Qt 6.10+ qmltyperegistrar base-type fix
           edit('src/include/model/worldlistmodel.h',
