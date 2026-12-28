@@ -1219,7 +1219,7 @@ jobs:
           index 0000000..1ea7150
           --- /dev/null
           +++ b/src/qml/ThirdPartyDimensionDialog.qml
-          @@ -0,0 +1,307 @@
+          @@ -0,0 +1,310 @@
           +pragma ComponentBehavior: Bound
           +
           +import BedrockMap 1.0
