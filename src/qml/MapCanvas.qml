@@ -12,7 +12,7 @@ Item {
     clip: true
     property var controller
     property var sessionSettings: App.runtimeSettings
-    readonly property bool browseOnly: canvas.sessionSettings.gpuOrthographicView
+    readonly property bool browseOnly: !!controller && controller.obliqueView
     property var chunkEditor
     readonly property var regionImport: controller ? controller.regionImport : null
     readonly property bool importActive: !!regionImport && regionImport.active
@@ -26,6 +26,8 @@ Item {
     property bool showCoordinates: false
     property bool showEntities: false
     property bool showSlimeChunks: false
+    property bool showPortals: false
+    property bool showPlayers: false
     property bool showVillages: false
     property bool showHsa: false
     property bool showDimensionBorder: false
@@ -39,7 +41,7 @@ Item {
     readonly property real importPlacementReservedHeight: importPlacementOverlay.reservedHeight
     property bool hoverBlockActive: false
     property var hoverBlockInfo: ({})
-    readonly property bool crosshairEnabled: !browseOnly && !!App.settings && App.settings.showMapCrosshair
+    readonly property bool crosshairEnabled: !!App.settings && App.settings.showMapCrosshair
     property bool crosshairBlockActive: false
     property var crosshairBlockInfo: ({})
     property point lastHoverPosition: Qt.point(0, 0)
@@ -49,6 +51,7 @@ Item {
     property real lastPanSampleMs: 0
     property real lastPanMotionMs: 0
     property real lastInertiaTickMs: 0
+    signal overlayRequested(var hit)
     signal chunkEditorRequested(int chunkX, int chunkZ, int dimension)
     signal voxelViewRequested(int chunkX, int chunkZ, int dimension)
     /// Both debug panels use the platform font.
@@ -91,15 +94,6 @@ Item {
         }
     }
 
-    FileUrlDialog {
-        id: screenshotDialog
-        title: qsTr("Save screenshot")
-        fileMode: FileDialog.SaveFile
-        defaultSuffix: "png"
-        nameFilters: FileDialogSupport.pngFilters
-        onAccepted: canvas.saveScreenshot(selectedUrl)
-    }
-
     MapBiomeDialog {
         id: biomeDialog
         parent: Overlay.overlay
@@ -129,8 +123,8 @@ Item {
             if (canvas.controller)
                 canvas.controller.copyText(text)
         }
-        onScreenshotRequested: canvas.openScreenshotDialog()
         onVoxelViewRequested: canvas.requestVoxelView()
+        onOverlayRequested: hit => canvas.overlayRequested(hit)
         onChunkEditorRequested: canvas.requestChunkEditor()
     }
 
@@ -146,15 +140,31 @@ Item {
             canvas.refreshHoverBlock(true)
         }
         function onCameraMoved() {
+            if (canvas.browseOnly)
+                return
             canvas.refreshHoverBlock(false)
             canvas.refreshCrosshairBlock(false)
         }
         function onStateChanged() {
-            canvas.refreshCrosshairBlock(false)
+            if (!canvas.browseOnly)
+                canvas.refreshCrosshairBlock(false)
         }
         function onMapDataChanged(region, dimension) {
             if (canvas.hoverBlockActive && canvas.hoverBlockInfo.dimension === dimension)
                 canvas.refreshHoverBlock(true)
+            if (!canvas.browseOnly && canvas.crosshairBlockInfo.dimension === dimension)
+                canvas.refreshCrosshairBlock(true)
+        }
+        function onBlockHeightsReady(chunks) {
+            const info = mapStatusOverlay.positionInfo
+            if (!mapStatusOverlay.positionActive || info.blockY !== undefined || info.dimension
+                    !== canvas.controller.dimension || info.chunkX < chunks.x || info.chunkX >= chunks.x + chunks.width
+                    || info.chunkZ < chunks.y || info.chunkZ >= chunks.y + chunks.height)
+                return
+            if (canvas.crosshairEnabled)
+                canvas.refreshCrosshairBlock(false)
+            else
+                canvas.refreshHoverBlock(false)
         }
         function onWorldStateChanged() {
             canvas.refreshHoverBlock(true)
@@ -231,14 +241,19 @@ Item {
 
         lastHoverPosition = position
         hasLastHoverPosition = true
-        const info = controller.blockInfoAt(position)
+        if (browseOnly && crosshairEnabled)
+            return
+        const info = browseOnly ? terrainLayer.obliqueBlockAt(position) : controller.blockInfoAt(position)
         const blockX = Number(info.blockX)
         const blockZ = Number(info.blockZ)
         const dimension = Number(info.dimension)
-        if (!Number.isFinite(blockX) || !Number.isFinite(blockZ) || !Number.isFinite(dimension))
+        if (!Number.isFinite(blockX) || !Number.isFinite(blockZ) || !Number.isFinite(dimension)) {
+            hoverBlockActive = false
+            hoverBlockInfo = ({})
             return
+        }
         if (!force && hoverBlockActive && hoverBlockInfo.blockX === blockX && hoverBlockInfo.blockZ === blockZ
-                && hoverBlockInfo.dimension === dimension)
+                && hoverBlockInfo.dimension === dimension && hoverBlockInfo.blockY === info.blockY)
             return
         hoverBlockInfo = info
         hoverBlockActive = true
@@ -258,7 +273,9 @@ Item {
             crosshairBlockInfo = ({})
             return
         }
-        const info = controller.blockCoordinatesAt(Qt.point(width / 2, height / 2))
+        const center = Qt.point(width / 2, height / 2)
+        const info = browseOnly ? (terrainLayer ? terrainLayer.obliqueBlockAt(center) : ({})) : controller.blockCoordinatesAt(
+                                      center)
         const blockX = Number(info.blockX)
         const blockZ = Number(info.blockZ)
         const dimension = Number(info.dimension)
@@ -268,7 +285,7 @@ Item {
             return
         }
         if (!force && crosshairBlockActive && crosshairBlockInfo.blockX === blockX && crosshairBlockInfo.blockZ
-                === blockZ && crosshairBlockInfo.dimension === dimension)
+                === blockZ && crosshairBlockInfo.dimension === dimension && crosshairBlockInfo.blockY === info.blockY)
             return
         crosshairBlockInfo = info
         crosshairBlockActive = true
@@ -369,23 +386,11 @@ Item {
         exportDialog.selectedFile = FileDialogSupport.selectedUrl(exportDialog, "chunkregion.bchks")
         exportDialog.open()
     }
-    function openScreenshotDialog() {
-        screenshotDialog.selectedFile = FileDialogSupport.selectedUrl(screenshotDialog, "map-screenshot.png")
-        screenshotDialog.open()
-    }
-    function saveScreenshot(targetFile) {
-        canvas.grabToImage(function (result) {
-            if (!result || !App.saveImage(targetFile, result.image)) {
-                App.notifications.error(qsTr("Save failed"))
-                return
-            }
-            App.notifications.info(qsTr("Save successful"))
-        })
-    }
     function openMapContextMenu(position) {
         if (browseOnly || inputBlocked || importActive)
             return
         stopPanInertia()
+        mapContextMenu.overlayHits = mapOverlay.hitTest(position)
         mapContextMenu.insideSelection = controller.selectionContainsChunkAt(position)
         mapContextMenu.selectionRects = controller.selectionRectCount
         mapContextMenu.dimension = controller.dimension
@@ -419,8 +424,20 @@ Item {
             mapTouchInput.cancelGesture()
         updateViewport()
     }
+    onBrowseOnlyChanged: {
+        stopPanInertia()
+        selectionToolActive = false
+        if (mapTouchInput)
+            mapTouchInput.cancelGesture()
+        if (terrainLayer) {
+            refreshHoverBlock(true)
+            refreshCrosshairBlock(true)
+        }
+    }
     onCrosshairEnabledChanged: {
         refreshCrosshairBlock(true)
+        if (browseOnly && !crosshairEnabled)
+            refreshHoverBlock(true)
     }
     onInputRightInsetChanged: {
         stopPanInertia()
@@ -434,6 +451,8 @@ Item {
                           crosshairBlockActive = false
                           crosshairBlockInfo = ({})
                           mapTouchInput.cancelGesture()
+                          if (controller && controller.selectionDragging)
+                              controller.cancelSelectionDrag()
                           if (controller)
                               controller.endImportDrag()
                       } else {
@@ -486,6 +505,14 @@ Item {
         provider: canvas.terrainData
         metricsEnabled: canvas.showRenderDebug
         terrainOutline: canvas.showTerrainOutline
+        obliqueGrid: canvas.browseOnly && canvas.showGrid ? canvas.sessionSettings.gridLineColor : "transparent"
+        onObliqueFrameChanged: {
+            if (canvas.crosshairEnabled)
+                canvas.refreshCrosshairBlock(false)
+            else
+                canvas.refreshHoverBlock(false)
+            coordinateLabels.rebuild()
+        }
         checkerColor: canvas.sessionSettings.tileColorScheme === "light" ? "#ffffff" : "#141414"
         checkerAlternateColor: canvas.sessionSettings.tileColorScheme === "light" ? "#eeeeee" : "#282828"
     }
@@ -502,11 +529,13 @@ Item {
         provider: canvas.terrainData
         globalData: canvas.globalData
         chunkEditor: canvas.chunkEditor
-        entitiesVisible: canvas.showEntities
-        slimeChunksVisible: canvas.showSlimeChunks
-        villagesVisible: canvas.showVillages
-        hsaVisible: canvas.showHsa
-        dimensionBorderVisible: canvas.showDimensionBorder
+        entitiesVisible: !canvas.browseOnly && canvas.showEntities
+        slimeChunksVisible: !canvas.browseOnly && canvas.showSlimeChunks
+        portalsVisible: !canvas.browseOnly && canvas.showPortals
+        playersVisible: !canvas.browseOnly && canvas.showPlayers
+        villagesVisible: !canvas.browseOnly && canvas.showVillages
+        hsaVisible: !canvas.browseOnly && canvas.showHsa
+        dimensionBorderVisible: !canvas.browseOnly && canvas.showDimensionBorder
         actorRenderStyle: canvas.sessionSettings.actorRenderStyle
         gridVisible: canvas.showGrid
         gridColor: canvas.sessionSettings.gridLineColor
@@ -514,18 +543,86 @@ Item {
     }
 
     MapCoordinateLabels {
+        id: coordinateLabels
         anchors.fill: parent
         z: 3
         centerX: mapOverlay.viewCenterX
         centerZ: mapOverlay.viewCenterZ
         pixelsPerChunk: mapOverlay.viewScale
-        labelsVisible: !canvas.browseOnly && canvas.showCoordinates
+        labelsVisible: canvas.showCoordinates
+        obliqueOverlay: canvas.browseOnly ? terrainLayer : null
+    }
+
+    function choosePng(area, pixelsPerChunk, transparent) {
+        stopPanInertia()
+        pngFile.area = area
+        pngFile.pixelsPerChunk = pixelsPerChunk
+        pngFile.transparent = transparent
+        pngFile.selectedFile = FileDialogSupport.selectedUrl(pngFile, "map.png")
+        pngFile.open()
+    }
+
+    FileUrlDialog {
+        id: pngFile
+        property int area
+        property int pixelsPerChunk
+        property bool transparent
+        title: qsTr("Export PNG")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "png"
+        nameFilters: FileDialogSupport.pngFilters
+        onAccepted: {
+            if (!png.start(canvas.controller, selectedUrl, area, pixelsPerChunk, transparent,
+                           canvas.showTerrainOutline))
+                App.notifications.error(qsTr("Could not start the map export."))
+        }
+    }
+
+    MapPngExport {
+        id: png
+    }
+
+    readonly property bool exportingMap: !!controller && controller.exportingMap
+    Timer {
+        id: exportTimer
+        property real percent: 0
+        interval: 100
+        repeat: true
+        triggeredOnStart: true
+        running: canvas.exportingMap
+        onTriggered: percent = canvas.controller ? canvas.controller.mapExportProgress() : 0
+    }
+
+    Popup {
+        parent: Overlay.overlay
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        visible: canvas.exportingMap
+        padding: 0
+        modal: true
+        focus: true
+        closePolicy: Popup.NoAutoClose
+        background: Rectangle {
+            color: Theme.background
+        }
+        contentItem: AppBusyOverlay {
+            active: canvas.exportingMap
+            text: canvas.controller ? canvas.controller.operationText : ""
+            progress: exportTimer.percent
+            detail: Math.floor(exportTimer.percent) + "%"
+            AppButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.min(parent.height - height, parent.height / 2 + Theme.ui(80))
+                text: qsTr("Cancel")
+                onClicked: canvas.controller.cancelMapExport()
+            }
+        }
     }
 
     AppBusyOverlay {
         anchors.fill: parent
         z: 20
-        active: canvas.inputBlocked && !canvas.biomeDialogOpen && !!canvas.controller
+        active: canvas.inputBlocked && !canvas.exportingMap && !canvas.biomeDialogOpen && !!canvas.controller
         text: canvas.regionImport && canvas.regionImport.loading ? qsTr("Loading region…") : (canvas.controller ? canvas.controller.operationText :
                                                                                                                   "")
     }
@@ -544,6 +641,12 @@ Item {
 
     Connections {
         target: canvas.terrainData
+        function onTilesReset() {
+            if (!canvas.browseOnly) {
+                canvas.refreshHoverBlock(true)
+                canvas.refreshCrosshairBlock(true)
+            }
+        }
         function onWindowRefilled(blocksPerTexel) {
             mapOverlay.update()
         }
@@ -565,7 +668,7 @@ Item {
 
         HoverHandler {
             id: mapHover
-            enabled: !canvas.browseOnly && !canvas.inputBlocked && !canvas.importActive
+            enabled: !canvas.inputBlocked && !canvas.importActive
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onHoveredChanged: {
                 if (hovered)
@@ -761,7 +864,7 @@ Item {
                     event.accepted = false
                     return
                 }
-                canvas.stopPanInertia()
+                canvas.stopPanInertia();
                 // A leftover fraction from the other direction would swallow the
                 // first notch of a reversal, so a change of direction starts clean.
                 if (wheelDelta !== 0 && (wheelAmount > 0) !== (wheelDelta > 0))
@@ -770,7 +873,7 @@ Item {
                 let steps = Math.trunc(wheelDelta / notchSize)
                 if (steps !== 0) {
                     wheelDelta -= steps * notchSize
-                    steps = Math.max(-maxStepsPerEvent, Math.min(maxStepsPerEvent, steps))
+                    steps = Math.max(-maxStepsPerEvent, Math.min(maxStepsPerEvent, steps));
                     // WheelEvent exposes x/y (in this item's coordinates); it has no
                     // `position` property, and passing undefined would anchor the
                     // zoom at the view's top-left corner instead of the cursor.
@@ -785,8 +888,7 @@ Item {
 
     AppCard {
         id: mapStatusOverlay
-        visible: !canvas.immersiveMode && !canvas.browseOnly && !!canvas.controller
-                 && canvas.sessionSettings.showMapStatusBar
+        visible: !canvas.immersiveMode && !!canvas.controller && canvas.sessionSettings.showMapStatusBar
         z: 6
         readonly property real edgeMargin: Theme.gapLarge
         readonly property real innerPadding: Theme.gapMedium
@@ -804,17 +906,18 @@ Item {
         readonly property real sameRowAvailableWidth: Math.max(0, parent.width - canvas.inputRightInset - canvas.bottomLeftReservedWidth
                                                                - edgeMargin * 2)
         readonly property string positionText: {
-            if (positionActive) {
-                return "%1,%2/%3,%4".arg(positionInfo.blockX).arg(positionInfo.blockZ).arg(positionInfo.chunkX).arg(
-                            positionInfo.chunkZ)
-            }
-            if (isAndroid && !canvas.crosshairEnabled)
-                return "-,-/-,-"
-            return "--,--/--,--"
+            if (!positionActive)
+                return "--,--,--/--,--"
+            return "%1,%2,%3/%4,%5".arg(positionInfo.blockX).arg(positionInfo.blockY ?? "--").arg(
+                        positionInfo.blockZ).arg(positionInfo.chunkX).arg(positionInfo.chunkZ)
         }
-        readonly property string countsText: "Sel:%1 Modify:%2 Del:%3".arg(canvas.controller.selectionChunkCount).arg(
-                                                 canvas.controller.modifiedChunkCount).arg(
-                                                 canvas.controller.deletedChunkCount)
+        readonly property string countsText: {
+            if (canvas.browseOnly)
+                return canvas.controller.selectionRectCount === 1 ? "Sel:%1".arg(canvas.controller.selectionChunkCount) :
+                                                                    ""
+            return "Sel:%1 Modify:%2 Del:%3".arg(canvas.controller.selectionChunkCount).arg(
+                        canvas.controller.modifiedChunkCount).arg(canvas.controller.deletedChunkCount)
+        }
         readonly property real contentWidth: Math.max(positionMetrics.advanceWidth, countsMetrics.advanceWidth)
         readonly property real desiredWidth: Math.min(Math.max(Theme.ui(172), contentWidth + innerPadding * 2),
                                                       availableWidth)
@@ -861,6 +964,7 @@ Item {
                 elide: Text.ElideRight
             }
             Row {
+                visible: !canvas.browseOnly || canvas.controller.selectionRectCount === 1
                 width: parent.width
                 Text {
                     text: "Sel:%1 ".arg(canvas.controller.selectionChunkCount)
@@ -869,12 +973,14 @@ Item {
                     font.pixelSize: mapStatusOverlay.statusFontSize
                 }
                 Text {
+                    visible: !canvas.browseOnly
                     text: "Modify:%1 ".arg(canvas.controller.modifiedChunkCount)
                     color: canvas.controller.modifiedChunkCount > 0 ? Theme.danger : Theme.text
                     font.family: "JetBrains Mono"
                     font.pixelSize: mapStatusOverlay.statusFontSize
                 }
                 Text {
+                    visible: !canvas.browseOnly
                     text: "Del:%1".arg(canvas.controller.deletedChunkCount)
                     color: canvas.controller.deletedChunkCount > 0 ? Theme.danger : Theme.text
                     font.family: "JetBrains Mono"

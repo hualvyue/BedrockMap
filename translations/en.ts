@@ -439,6 +439,145 @@
     </message>
 </context>
 <context>
+    <name>CLI</name>
+    <message>
+        <source>Failed to index chunks.</source>
+        <translation>Failed to index chunks.</translation>
+    </message>
+    <message>
+        <source>Indexing: %1 keys, %2 chunks</source>
+        <translation>Indexing: %1 keys, %2 chunks</translation>
+    </message>
+    <message>
+        <source>Export maps from a Bedrock world</source>
+        <translation>Export maps from a Bedrock world</translation>
+    </message>
+    <message>
+        <source>World directory containing level.dat and db</source>
+        <translation>World directory containing level.dat and db</translation>
+    </message>
+    <message>
+        <source>Print live throughput and the final average</source>
+        <translation>Print live throughput and the final average</translation>
+    </message>
+    <message>
+        <source>PNG file or output directory</source>
+        <translation>PNG file or output directory</translation>
+    </message>
+    <message>
+        <source>Empty output path.</source>
+        <translation>Empty output path.</translation>
+    </message>
+    <message>
+        <source>[benchmark] Wall time (ms): world open=%1, index wait=%2, renderer init=%3</source>
+        <translation>[benchmark] Wall time (ms): world open=%1, index wait=%2, renderer init=%3</translation>
+    </message>
+    <message>
+        <source>[benchmark] Bake workers (ms, summed): LevelDB read=%1, decode=%2, other load=%3, terrain bake=%4, chunks=%5</source>
+        <translation>[benchmark] Bake workers (ms, summed): LevelDB read=%1, decode=%2, other load=%3, terrain bake=%4, chunks=%5</translation>
+    </message>
+    <message>
+        <source>[benchmark] Render thread (ms): bake wait=%1, draw commands=%2, submit + readback=%3</source>
+        <translation>[benchmark] Render thread (ms): bake wait=%1, draw commands=%2, submit + readback=%3</translation>
+    </message>
+    <message>
+        <source>[benchmark] Tiles (ms): combine=%1, queue wait=%2</source>
+        <translation>[benchmark] Tiles (ms): combine=%1, queue wait=%2</translation>
+    </message>
+    <message>
+        <source>[benchmark] PNG (ms, summed): encode=%1, file I/O=%2</source>
+        <translation>[benchmark] PNG (ms, summed): encode=%1, file I/O=%2</translation>
+    </message>
+    <message>
+        <source>[benchmark] Encoder (ms): waiting for strips=%1</source>
+        <translation>[benchmark] Encoder (ms): waiting for strips=%1</translation>
+    </message>
+    <message>
+        <source>Render style JSON file</source>
+        <translation>Render style JSON file</translation>
+    </message>
+    <message>
+        <source>Space-separated dimension IDs, or -1 for all</source>
+        <translation>Space-separated dimension IDs, or -1 for all</translation>
+    </message>
+    <message>
+        <source>Inclusive block corners X1 Z1 X2 Z2</source>
+        <translation>Inclusive block corners X1 Z1 X2 Z2</translation>
+    </message>
+    <message>
+        <source>Write only the highest zoom level</source>
+        <translation>Write only the highest zoom level</translation>
+    </message>
+    <message>
+        <source>Omit the offline viewer</source>
+        <translation>Omit the offline viewer</translation>
+    </message>
+    <message>
+        <source>Use an opaque background</source>
+        <translation>Use an opaque background</translation>
+    </message>
+    <message>
+        <source>Tile options require --format tile.</source>
+        <translation>Tile options require --format tile.</translation>
+    </message>
+    <message>
+        <source>Area exceeds the supported coordinate range.</source>
+        <translation>Area exceeds the supported coordinate range.</translation>
+    </message>
+    <message>
+        <source>Invalid dimension. Use -1 alone for all dimensions.</source>
+        <translation>Invalid dimension. Use -1 alone for all dimensions.</translation>
+    </message>
+    <message>
+        <source>[benchmark] Average over %1 s</source>
+        <translation>[benchmark] Average over %1 s</translation>
+    </message>
+    <message>
+        <source>[benchmark] %1% · Last %2 s</source>
+        <translation>[benchmark] %1% · Last %2 s</translation>
+    </message>
+    <message>
+        <source> · %1 keys/s</source>
+        <translation> · %1 keys/s</translation>
+    </message>
+    <message>
+        <source> · %1 tiles/s · %2 tiles written</source>
+        <translation> · %1 tiles/s · %2 tiles written</translation>
+    </message>
+    <message>
+        <source> · %1 MPix/s · %2 pixels rendered</source>
+        <translation> · %1 MPix/s · %2 pixels rendered</translation>
+    </message>
+    <message>
+        <source>No dimensions with indexed chunks.</source>
+        <translation>No dimensions with indexed chunks.</translation>
+    </message>
+    <message>
+        <source>Invalid world directory: %1</source>
+        <translation>Invalid world directory: %1</translation>
+    </message>
+    <message>
+        <source>Unsafe output file: %1</source>
+        <translation>Unsafe output file: %1</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the offscreen renderer.</source>
+        <translation>Cannot initialize the offscreen renderer.</translation>
+    </message>
+    <message>
+        <source>Map %1/%2 · %3%</source>
+        <translation>Map %1/%2 · %3%</translation>
+    </message>
+    <message>
+        <source> · %1 tiles written</source>
+        <translation> · %1 tiles written</translation>
+    </message>
+    <message>
+        <source>Export complete. Output path:</source>
+        <translation>Export complete. Output path:</translation>
+    </message>
+</context>
+<context>
     <name>ChunkEditService</name>
     <message>
         <source>The world database is not open.</source>
@@ -551,6 +690,10 @@
         <translation>3D</translation>
     </message>
     <message>
+        <source>Entity no longer exists in this chunk.</source>
+        <translation>Entity no longer exists in this chunk.</translation>
+    </message>
+    <message>
         <source>Terrain</source>
         <translation>Terrain</translation>
     </message>
@@ -651,6 +794,10 @@
     <message>
         <source>LevelDB data was saved, but level.dat could not be written to %1: %2</source>
         <translation>LevelDB data was saved, but level.dat could not be written to %1: %2</translation>
+    </message>
+    <message>
+        <source>Could not write level.dat to %1: %2</source>
+        <translation>Could not write level.dat to %1: %2</translation>
     </message>
 </context>
 <context>
@@ -861,6 +1008,10 @@
         <source>The image or destination is invalid.</source>
         <translation>The image or destination is invalid.</translation>
     </message>
+    <message>
+        <source>Could not write the PNG image.</source>
+        <translation>Could not write the PNG image.</translation>
+    </message>
 </context>
 <context>
     <name>FileDialogSupport</name>
@@ -914,10 +1065,29 @@
     </message>
 </context>
 <context>
+    <name>FilterPresets</name>
+    <message>
+        <source>Invalid or unsupported filter preset file.</source>
+        <translation>Invalid or unsupported filter preset file.</translation>
+    </message>
+    <message>
+        <source>Invalid filter preset.</source>
+        <translation>Invalid filter preset.</translation>
+    </message>
+    <message>
+        <source>Filter preset not found.</source>
+        <translation>Filter preset not found.</translation>
+    </message>
+</context>
+<context>
     <name>GlobalDataController</name>
     <message>
         <source>%1: %2</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to load global data.</source>
+        <translation>Failed to load global data.</translation>
     </message>
 </context>
 <context>
@@ -1209,7 +1379,7 @@
     </message>
     <message>
         <source>Reset</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Reset</translation>
     </message>
     <message>
         <source>That drop is not a Bedrock world folder, mcworld archive or mcstructure file.</source>
@@ -1274,10 +1444,6 @@
         <translation>Import chunks</translation>
     </message>
     <message>
-        <source>Save screenshot</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Map operation completed</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1286,12 +1452,16 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Save failed</source>
-        <translation>Save failed</translation>
+        <source>Export PNG</source>
+        <translation>Export PNG</translation>
     </message>
     <message>
-        <source>Save successful</source>
-        <translation>Save successful</translation>
+        <source>Could not start the map export.</source>
+        <translation>Could not start the map export.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
     </message>
     <message>
         <source>Loading region…</source>
@@ -1361,14 +1531,6 @@
         <translation>TP command</translation>
     </message>
     <message>
-        <source>Save selection screenshot</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Save screenshot</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>View in 3D</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1379,6 +1541,10 @@
 </context>
 <context>
     <name>MapController</name>
+    <message>
+        <source>Exporting PNG…</source>
+        <translation>Exporting PNG…</translation>
+    </message>
     <message>
         <source>Deleting selected chunks…</source>
         <translation>Deleting selected chunks…</translation>
@@ -1453,6 +1619,64 @@
     </message>
 </context>
 <context>
+    <name>MapExportConfig</name>
+    <message>
+        <source>Missing or invalid setting at %1.</source>
+        <translation>Missing or invalid setting at %1.</translation>
+    </message>
+    <message>
+        <source>Unknown setting at %1.</source>
+        <translation>Unknown setting at %1.</translation>
+    </message>
+    <message>
+        <source>Expected a JSON style object.</source>
+        <translation>Expected a JSON style object.</translation>
+    </message>
+    <message>
+        <source>A local configuration file is required.</source>
+        <translation>A local configuration file is required.</translation>
+    </message>
+    <message>
+        <source>Invalid JSON at byte %1 (%2).</source>
+        <translation>Invalid JSON at byte %1 (%2).</translation>
+    </message>
+</context>
+<context>
+    <name>MapExporter</name>
+    <message>
+        <source>Invalid map export size or resolution.</source>
+        <translation>Invalid map export size or resolution.</translation>
+    </message>
+    <message>
+        <source>Invalid map export settings.</source>
+        <translation>Invalid map export settings.</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate map ID: %1</source>
+        <translation>Invalid or duplicate map ID: %1</translation>
+    </message>
+    <message>
+        <source>Invalid dimension, layer or projection.</source>
+        <translation>Invalid dimension, layer or projection.</translation>
+    </message>
+    <message>
+        <source>Invalid block height.</source>
+        <translation>Invalid block height.</translation>
+    </message>
+    <message>
+        <source>No indexed chunks in dimension %1.</source>
+        <translation>No indexed chunks in dimension %1.</translation>
+    </message>
+    <message>
+        <source>Map exporter or world is unavailable.</source>
+        <translation>Map exporter or world is unavailable.</translation>
+    </message>
+    <message>
+        <source>Choose a writable local folder for map export.</source>
+        <translation>Choose a writable local folder for map export.</translation>
+    </message>
+</context>
+<context>
     <name>MapFilterPanel</name>
     <message>
         <source>Blocks</source>
@@ -1463,28 +1687,64 @@
         <translation>Exclude</translation>
     </message>
     <message>
+        <source>Preset name</source>
+        <translation>Preset name</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>Delete filter preset</source>
+        <translation>Delete filter preset</translation>
+    </message>
+    <message>
+        <source>Save filter preset as</source>
+        <translation>Save filter preset as</translation>
+    </message>
+    <message>
+        <source>This name is already in use.</source>
+        <translation>This name is already in use.</translation>
+    </message>
+    <message>
+        <source>All filter settings, including fixed Y, are shared across worlds.</source>
+        <translation>All filter settings, including fixed Y, are shared across worlds.</translation>
+    </message>
+    <message>
+        <source>Save as</source>
+        <translation>Save as</translation>
+    </message>
+    <message>
+        <source>Delete preset %1 from all worlds?</source>
+        <translation>Delete preset %1 from all worlds?</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
         <source>Include</source>
         <translation>Include</translation>
     </message>
     <message>
-        <source>Block IDs, separated by commas</source>
-        <translation>Block IDs, separated by commas</translation>
+        <source>Block IDs, separated by spaces or commas</source>
+        <translation>Block IDs, separated by spaces or commas</translation>
     </message>
     <message>
         <source>Biomes</source>
         <translation>Biomes</translation>
     </message>
     <message>
-        <source>Biome IDs, separated by commas</source>
-        <translation>Biome IDs, separated by commas</translation>
+        <source>Biome IDs, separated by spaces or commas</source>
+        <translation>Biome IDs, separated by spaces or commas</translation>
     </message>
     <message>
         <source>Entities</source>
-        <translation type="unfinished">Entities</translation>
+        <translation>Entities</translation>
     </message>
     <message>
-        <source>Entity keys, separated by commas</source>
-        <translation>Entity keys, separated by commas</translation>
+        <source>Entity keys, separated by spaces or commas</source>
+        <translation>Entity keys, separated by spaces or commas</translation>
     </message>
     <message>
         <source>Fixed Y layer</source>
@@ -1492,15 +1752,19 @@
     </message>
     <message>
         <source>Reset</source>
-        <translation type="unfinished"></translation>
+        <translation>Reset</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished">Cancel</translation>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Custom</translation>
     </message>
     <message>
         <source>Apply</source>
-        <translation type="unfinished">Apply</translation>
+        <translation>Apply</translation>
     </message>
 </context>
 <context>
@@ -1628,6 +1892,10 @@
         <translation type="unfinished">Entities</translation>
     </message>
     <message>
+        <source>Players</source>
+        <translation>Players</translation>
+    </message>
+    <message>
         <source>Villages</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1657,10 +1925,88 @@
     </message>
 </context>
 <context>
+    <name>MapOverlayQuickItem</name>
+    <message>
+        <source>Portal (%1, %2, %3)</source>
+        <translation>Portal (%1, %2, %3)</translation>
+    </message>
+    <message>
+        <source>Local player</source>
+        <translation>Local player</translation>
+    </message>
+    <message>
+        <source>Player %1</source>
+        <translation>Player %1</translation>
+    </message>
+    <message>
+        <source>Entity %1 (%2, %3, %4)</source>
+        <translation>Entity %1 (%2, %3, %4)</translation>
+    </message>
+    <message>
+        <source>Village (%1, %2)</source>
+        <translation>Village (%1, %2)</translation>
+    </message>
+    <message>
+        <source>HSA %1 (%2, %3)</source>
+        <translation>HSA %1 (%2, %3)</translation>
+    </message>
+</context>
+<context>
     <name>MapRenderDebugPanel</name>
     <message>
         <source>Memory usage: %1 MiB</source>
         <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>MapScreenshotDialog</name>
+    <message>
+        <source>Area</source>
+        <translation>Area</translation>
+    </message>
+    <message>
+        <source>Current view</source>
+        <translation>Current view</translation>
+    </message>
+    <message>
+        <source>Selection (%1 chunks)</source>
+        <translation>Selection (%1 chunks)</translation>
+    </message>
+    <message>
+        <source>Entire dimension</source>
+        <translation>Entire dimension</translation>
+    </message>
+    <message>
+        <source>Transparent background for missing chunks</source>
+        <translation>Transparent background for missing chunks</translation>
+    </message>
+    <message>
+        <source>Image dimensions exceed the PNG limit. Reduce the area or resolution.</source>
+        <translation>Image dimensions exceed the PNG limit. Reduce the area or resolution.</translation>
+    </message>
+    <message>
+        <source>No indexed chunks in this dimension. Enable chunk indexing and reopen the world.</source>
+        <translation>No indexed chunks in this dimension. Enable chunk indexing and reopen the world.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Screenshot</translation>
+    </message>
+    <message>
+        <source>Pixels per block</source>
+        <translation>Pixels per block</translation>
+    </message>
+    <message>
+        <source>Image too wide. Reduce the area or resolution.</source>
+        <translation>Image too wide. Reduce the area or resolution.</translation>
+    </message>
+    <message>
+        <source>%1 × %2 px</source>
+        <translation>%1 × %2 px</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
     </message>
 </context>
 <context>
@@ -2011,6 +2357,21 @@
     </message>
 </context>
 <context>
+    <name>OffscreenRenderer</name>
+    <message>
+        <source>Some terrain regions could not be read.</source>
+        <translation>Some terrain regions could not be read.</translation>
+    </message>
+    <message>
+        <source>Failed to render or read back the terrain.</source>
+        <translation>Failed to render or read back the terrain.</translation>
+    </message>
+    <message>
+        <source>Could not initialize the offscreen terrain renderer.</source>
+        <translation>Could not initialize the offscreen terrain renderer.</translation>
+    </message>
+</context>
+<context>
     <name>OpenWorldPage</name>
     <message>
         <source>Building world coordinate index</source>
@@ -2265,6 +2626,13 @@
     </message>
 </context>
 <context>
+    <name>RegionBaker</name>
+    <message>
+        <source>Failed to read an indexed terrain chunk.</source>
+        <translation>Failed to read an indexed terrain chunk.</translation>
+    </message>
+</context>
+<context>
     <name>RegionImportController</name>
     <message>
         <source>The region data is empty or invalid.</source>
@@ -2494,10 +2862,6 @@
         <translation>Map view</translation>
     </message>
     <message>
-        <source>Fixed oblique view (preview, browse only)</source>
-        <translation>Fixed oblique view (preview, browse only)</translation>
-    </message>
-    <message>
         <source>Backend</source>
         <translation>Backend</translation>
     </message>
@@ -2520,6 +2884,10 @@
     <message>
         <source>Terrain appearance</source>
         <translation>Terrain appearance</translation>
+    </message>
+    <message>
+        <source>Contrast</source>
+        <translation>Contrast</translation>
     </message>
     <message>
         <source>Bevel strength</source>
@@ -2786,6 +3154,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Open maps in oblique view by default</source>
+        <translation>Open maps in oblique view by default</translation>
+    </message>
+    <message>
         <source>AO quality</source>
         <translation>AO quality</translation>
     </message>
@@ -3028,8 +3400,8 @@
         <translation>Edit selection biome</translation>
     </message>
     <message>
-        <source>Save map screenshot</source>
-        <translation>Save map screenshot</translation>
+        <source>Open map export</source>
+        <translation>Open map export</translation>
     </message>
     <message>
         <source>Open 3D view</source>
@@ -3165,6 +3537,21 @@
 AO %1 | Shadows %2 | Bevel %3</source>
         <translation>
 AO %1 | Shadows %2 | Bevel %3</translation>
+    </message>
+</context>
+<context>
+    <name>TileWriter</name>
+    <message>
+        <source>The offline map viewer is missing.</source>
+        <translation>The offline map viewer is missing.</translation>
+    </message>
+    <message>
+        <source>Could not allocate a map tile.</source>
+        <translation>Could not allocate a map tile.</translation>
+    </message>
+    <message>
+        <source>Could not encode or write the map tile.</source>
+        <translation>Could not encode or write the map tile.</translation>
     </message>
 </context>
 <context>
@@ -4030,6 +4417,18 @@ Continue?</translation>
         <translation type="unfinished">3D view</translation>
     </message>
     <message>
+        <source>Village record no longer exists.</source>
+        <translation>Village record no longer exists.</translation>
+    </message>
+    <message>
+        <source>Player record no longer exists.</source>
+        <translation>Player record no longer exists.</translation>
+    </message>
+    <message>
+        <source>Portal record no longer exists.</source>
+        <translation>Portal record no longer exists.</translation>
+    </message>
+    <message>
         <source>Failed to apply changes</source>
         <translation>Failed to apply changes</translation>
     </message>
@@ -4044,6 +4443,18 @@ Continue?</translation>
     <message>
         <source>Immersive mode</source>
         <translation>Immersive mode</translation>
+    </message>
+    <message>
+        <source>Switch to top-down view</source>
+        <translation>Switch to top-down view</translation>
+    </message>
+    <message>
+        <source>Switch to oblique view</source>
+        <translation>Switch to oblique view</translation>
+    </message>
+    <message>
+        <source>Non-rectangular selection hidden. Switch back to top-down view to see it.</source>
+        <translation>Non-rectangular selection hidden. Switch back to top-down view to see it.</translation>
     </message>
     <message>
         <source>Exit selection mode (%1 chunks)</source>

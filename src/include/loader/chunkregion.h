@@ -3,9 +3,11 @@
 #include <QImage>
 #include <QMetaType>
 #include <QObject>
+#include <QRegion>
 #include <QRunnable>
 #include <QVector>
 #include <algorithm>
+#include <atomic>
 #include <bitset>
 #include <deque>
 #include <map>
@@ -16,7 +18,8 @@
 #include "bedrock_key.h"
 #include "chunk.h"
 #include "data_3d.h"
-#include "loader/mapfilter.h"
+#include "render/mapcontent.h"
+#include "render/renderstyle.h"
 class AsyncLevelLoader;
 
 namespace bl {
@@ -47,6 +50,16 @@ struct BlockTipsInfo {
     bool gpu_biome_visible{false};
 };
 
+struct RegionActor {
+    bl::vec3 position;
+    qint64 uid;
+};
+
+struct RegionHsa {
+    bl::hardcoded_spawn_area area;
+    QPoint chunk;
+};
+
 struct ChunkRegion {
     ~ChunkRegion();
     std::array<std::array<BlockTipsInfo, constant::RW << 4>, constant::RW << 4> tips_info_{};
@@ -54,13 +67,14 @@ struct ChunkRegion {
     bool valid{false};
     bool shadow_gaps_ready{false};
     QImage obliqueImage;
+    QImage obliqueSurface;
     int obliqueLayer{-1};
     [[nodiscard]] qsizetype estimatedBytes() const;
     /// Scheduler ticket reserved before reading any chunks. Only the current
     /// ticket may publish a region and its initial snapshot.
     quint64 revision{0};
-    std::map<bl::chunk_pos, std::map<QString, std::vector<bl::vec3>>> actors_;
-    QVector<bl::hardcoded_spawn_area> HSAs_;
+    std::map<bl::chunk_pos, std::map<QString, std::vector<RegionActor>>> actors_;
+    QVector<RegionHsa> HSAs_;
 
     // Resolve a block name to an id. Known blocks get a global id >= 0 (from the bedrock-level
     // table, stored without "minecraft:"); unknown/mod blocks get a negative local id backed by
@@ -83,15 +97,13 @@ struct RegionTimer {
     void push(int64_t value);
 };
 
-enum class TerrainProjection { TopDown, Oblique };
-
 struct TerrainTileRequest {
     int blocks_per_texel{0};
     int layer{0};
     bool enabled{false};
     TerrainProjection projection{TerrainProjection::TopDown};
 
-    [[nodiscard]] bool needsShadowGaps(const MapFilter& filter, const setting::Settings& settings) const;
+    [[nodiscard]] bool needsShadowGaps(const MapFilter& filter, const RenderStyle& style) const;
 };
 
 struct TerrainTileSnapshot {
@@ -103,7 +115,7 @@ struct TerrainTileSnapshot {
     /// Whether this region contains at least one existing chunk. Present
     /// chunks may still contain only void terrain.
     bool has_chunks{false};
-    QVector<bl::hardcoded_spawn_area> areas;
+    QVector<RegionHsa> areas;
     TerrainProjection projection{TerrainProjection::TopDown};
 };
 
@@ -121,6 +133,14 @@ struct RegionRenderResult {
 };
 
 Q_DECLARE_METATYPE(RegionRenderResult)
+
+enum class RegionBakeMode { Interactive, TerrainOnly };
+
+struct MapExportTimings;
+// Terrain-only workers skip actors and spawn areas. Both modes can stop between chunk reads.
+[[nodiscard]] RegionRenderResult bakeRegion(AsyncLevelLoader& loader, region_pos pos, MapFilter filter, TerrainTileRequest request,
+                                            const RenderStyle& style, RegionBakeMode mode, const std::atomic_bool* cancel = nullptr,
+                                            const QRegion& selection = {}, QRect blockClip = {}, MapExportTimings* metrics = nullptr);
 
 class LoadRegionTask : public QObject, public QRunnable {
     Q_OBJECT

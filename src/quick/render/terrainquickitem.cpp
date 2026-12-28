@@ -19,8 +19,6 @@
 
 #include "base/config.h"
 #include "controller/mapcontroller.h"
-#include "obliquerenderer.h"
-#include "render/gpurenderoptions.h"
 #include "render/terraindataprovider.h"
 #include "render/terraintiles.h"
 
@@ -285,6 +283,7 @@ void TerrainQuickItem::setProvider(TerrainDataProvider* provider) {
     // Tile hand-offs are keyed by region and dimension, which two worlds can
     // share. They must never survive a session switch or a queued tile from the
     // old world could be uploaded into the new world's atlas.
+    oblique_ = {};
     tile_delivery_.clear();
     render_reset_generation_.fetch_add(1, std::memory_order_acq_rel);
     timings_->reset();
@@ -296,7 +295,7 @@ void TerrainQuickItem::setProvider(TerrainDataProvider* provider) {
     created_tile_layers_.store(0);
     if (provider_) {
         const auto& settings = provider_->settings();
-        render_settings_ = {gpuRenderOptionsFromSettings(settings), settings.cpuShadowLevel, settings.gpuHighDetailMap};
+        render_settings_ = TerrainRenderSettingsSnapshot(settings.renderStyle, settings.gpuHighDetailMap);
         provider_->setTimings(metricsEnabled() ? timings_ : std::shared_ptr<RenderTimings>{});
     }
     request_.blocksPerTexel = 1;
@@ -308,6 +307,7 @@ void TerrainQuickItem::setProvider(TerrainDataProvider* provider) {
             update();
         });
         connect(provider_, &TerrainDataProvider::tilesReset, this, [this] {
+            oblique_ = {};
             tile_delivery_.clear();
             update();
         });
@@ -372,8 +372,14 @@ void TerrainQuickItem::syncViewState(bool settled) {
     if (!controller_ || !provider_ || &controller_->settings() != &provider_->settings()) return;
 
     const MapCameraState camera = controller_->cameraState();
-    if (camera.oblique != camera_.oblique || (camera.oblique && (camera.dimension != camera_.dimension || camera.layer != camera_.layer)))
+    if (camera.oblique) {
+        oblique_selection_ = controller_->rectangularSelection();
+        oblique_selection_color_ = QColor(controller_->settings().mapSelectionColor);
+    }
+    if (camera.oblique != camera_.oblique || (camera.oblique && (camera.dimension != camera_.dimension || camera.layer != camera_.layer))) {
+        oblique_ = {};
         tile_delivery_.clear();
+    }
     if (camera_ != camera) camera_ = camera;
     const int created = created_tile_layers_.load(std::memory_order_acquire);
     const int budget = render_settings_.tileLayers();
@@ -430,7 +436,7 @@ void TerrainQuickItem::queueArrayRegionPiece(int regionX, int regionZ, int dimen
         !request_.regions.contains(regionIndexX, regionIndexZ))
         return;
     if (request_.projection == TerrainProjection::Oblique) {
-        tile_delivery_.pushTile({{1, regionIndexX, regionIndexZ, dimension, layer}, color, {}, {}, empty});
+        tile_delivery_.pushTile({{1, regionIndexX, regionIndexZ, dimension, layer}, color, surface, {}, empty});
         return;
     }
     // Coarse snapshots occupy only 128 / bp pixels. Pack bp x bp canonical
@@ -447,11 +453,31 @@ void TerrainQuickItem::queueArrayRegionPiece(int regionX, int regionZ, int dimen
     tile_delivery_.pushTile({key, empty ? QImage{} : color, empty ? QImage{} : surface, destination, empty});
 }
 
+void TerrainQuickItem::setObliqueGrid(const QColor& color) {
+    if (oblique_grid_ == color) return;
+    oblique_grid_ = color;
+    emit obliqueGridChanged();
+    update();
+}
+
+QVariantMap TerrainQuickItem::obliqueBlockAt(QPointF point) const {
+    if (!camera_.oblique || !controller_ || !provider_) return {};
+    const auto hit = oblique_.pick(point);
+    if (!hit) return {};
+    return {{"blockX", hit->x},
+            {"blockY", hit->y},
+            {"blockZ", hit->z},
+            {"chunkX", terrainFloorDiv(hit->x, 16)},
+            {"chunkZ", terrainFloorDiv(hit->z, 16)},
+            {"dimension", camera_.dimension}};
+}
+
 QSGNode* TerrainQuickItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
     const RenderTimingScope timing(metricsEnabled() ? timings_.get() : nullptr, QStringLiteral("Map update"));
     if (!provider_ || !controller_ || &controller_->settings() != &provider_->settings() || !window()) {
         delete oldNode;
         top_down_.reset();
+        oblique_ = {};
         showing_oblique_ = false;
         return nullptr;
     }
@@ -463,6 +489,7 @@ QSGNode* TerrainQuickItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData
         delete oldNode;
         oldNode = nullptr;
         top_down_.reset();
+        oblique_ = {};
         showing_oblique_ = frame.camera.oblique;
     } else if (showing_oblique_ && !oldNode) {
         QMetaObject::invokeMethod(
@@ -474,7 +501,8 @@ QSGNode* TerrainQuickItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData
     }
     if (showing_oblique_) {
         bool repaint = false;
-        auto* node = ObliqueRenderer::render(oldNode, frame, repaint);
+        auto* node = oblique_.render(oldNode, frame, repaint, oblique_grid_, oblique_selection_, oblique_selection_color_);
+        QMetaObject::invokeMethod(this, &TerrainQuickItem::obliqueFrameChanged, Qt::QueuedConnection);
         if (repaint) update();
         return node;
     }

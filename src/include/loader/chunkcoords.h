@@ -194,12 +194,19 @@ class ChunkCoordsIndex {
 
     using ProgressCallback = std::function<void(std::uint64_t scannedKeys, std::uint64_t chunks)>;
 
+    /// Start recording edits before the scan is dispatched to the pool.
+    void beginOverviewScan() {
+        std::lock_guard<QMutex> lock(overview_mutex_);
+        overview_scanning_ = true;
+    }
+
     /// Scan LevelDB keys, build the index, and generate region images.
     /// Writes arriving during the scan are replayed before interactive mode.
     bool load(bl::bedrock_level& level, const std::atomic_bool& stop, ProgressCallback progress = {}, ChunkCoordsLoadStats* stats = nullptr,
               const ChunkCoordsLoadOptions& options = {}, QString* error = nullptr);
     /// Rasterize the sampled pages on a worker; coordinates are in chunks.
     [[nodiscard]] QImage overviewImage(int dimension, const QRect& chunks, const QSize& pixels) const;
+    [[nodiscard]] bool intersectsChunks(int dimension, const QRect& chunks) const;
     [[nodiscard]] std::vector<bl::chunk_pos> terrainRegions(int dimension, const QRect& regions) const;
     void updateOverview(const bl::chunk_pos& pos, QRgb color, bool edited = true);
     void updateOverviews(std::span<const bl::chunk_pos> positions, QRgb color, bool edited = true);
