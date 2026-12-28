@@ -1188,10 +1188,10 @@ jobs:
            
           diff --git a/src/qml/ThirdPartyDimensionDialog.qml b/src/qml/ThirdPartyDimensionDialog.qml
           new file mode 100644
-          index 0000000..6a6bc06
+          index 0000000..1ea7150
           --- /dev/null
           +++ b/src/qml/ThirdPartyDimensionDialog.qml
-          @@ -0,0 +1,273 @@
+          @@ -0,0 +1,307 @@
           +pragma ComponentBehavior: Bound
           +
           +import BedrockMap 1.0
@@ -1211,11 +1211,12 @@ jobs:
           +
           +    title: qsTr("Add third-party dimension")
           +    preferredWidth: Theme.ui(460)
-          +    preferredHeight: Theme.ui(540)
+          +    clip: true
           +
           +    component SectionLabel: Text {
           +        color: Theme.muted
           +        font.pixelSize: Theme.fontSmall
+          +        wrapMode: Text.Wrap
           +    }
           +
           +    function refreshClipboardInfo() {
@@ -1282,162 +1283,195 @@ jobs:
           +    contentItem: ColumnLayout {
           +        spacing: Theme.gapMedium
           +
-          +        SectionLabel {
-          +            text: qsTr("Source")
-          +        }
-          +
-          +        AppSegmentedControl {
-          +            id: sourceSwitch
+          +        ScrollView {
+          +            id: contentScroll
           +            Layout.fillWidth: true
-          +            options: [qsTr("Clipboard"), qsTr("File")]
-          +            onActivated: index => {
-          +                if (index === 0) root.refreshClipboardInfo()
-          +            }
-          +        }
-          +
-          +        Rectangle {
-          +            Layout.fillWidth: true
-          +            visible: sourceSwitch.currentIndex === 0
-          +            radius: Theme.radiusMedium
-          +            color: Theme.surfaceAlt
-          +            implicitHeight: clipboardColumn.implicitHeight + Theme.gapMedium * 2
+          +            Layout.fillHeight: true
+          +            Layout.minimumHeight: 0
+          +            Layout.preferredHeight: contentColumn.implicitHeight
+          +            contentWidth: availableWidth
+          +            contentHeight: contentColumn.implicitHeight
+          +            clip: true
+          +            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+          +            ScrollBar.vertical: AppScrollBar {}
           +
           +            ColumnLayout {
-          +                id: clipboardColumn
-          +                anchors.fill: parent
-          +                anchors.margins: Theme.gapMedium
-          +                spacing: Theme.gapTiny
+          +                id: contentColumn
+          +                width: contentScroll.availableWidth
+          +                spacing: Theme.gapMedium
+          +
+          +                SectionLabel {
+          +                    text: qsTr("Source")
+          +                }
+          +
+          +                AppSegmentedControl {
+          +                    id: sourceSwitch
+          +                    Layout.fillWidth: true
+          +                    options: [qsTr("Clipboard"), qsTr("File")]
+          +                    onActivated: index => {
+          +                        if (index === 0) root.refreshClipboardInfo()
+          +                    }
+          +                }
+          +
+          +                Rectangle {
+          +                    Layout.fillWidth: true
+          +                    visible: sourceSwitch.currentIndex === 0
+          +                    radius: Theme.radiusMedium
+          +                    color: Theme.surfaceAlt
+          +                    implicitHeight: clipboardColumn.implicitHeight + Theme.gapMedium * 2
+          +
+          +                    ColumnLayout {
+          +                        id: clipboardColumn
+          +                        anchors.fill: parent
+          +                        anchors.margins: Theme.gapMedium
+          +                        spacing: Theme.gapTiny
+          +
+          +                        Text {
+          +                            Layout.fillWidth: true
+          +                            text: root.clipboardInfo.sourceWorldName
+          +                                  ? qsTr("Copied from: %1 / %2").arg(root.clipboardInfo.sourceWorldName || "")
+          +                                                                   .arg(root.clipboardInfo.sourceDimensionName || "")
+          +                                  : qsTr("No dimension bundle in clipboard. Export a dimension first.")
+          +                            color: root.clipboardInfo.sourceWorldName ? Theme.text : Theme.muted
+          +                            font.pixelSize: Theme.fontMedium
+          +                            wrapMode: Text.Wrap
+          +                        }
+          +                        Text {
+          +                            Layout.fillWidth: true
+          +                            visible: !!root.clipboardInfo.sourceWorldName
+          +                            text: qsTr("Chunk range: %1..%2 , %3..%4")
+          +                                .arg(root.clipboardInfo.minChunkX)
+          +                                .arg(root.clipboardInfo.maxChunkX)
+          +                                .arg(root.clipboardInfo.minChunkZ)
+          +                                .arg(root.clipboardInfo.maxChunkZ)
+          +                            color: Theme.muted
+          +                            font.pixelSize: Theme.fontSmall
+          +                            wrapMode: Text.Wrap
+          +                        }
+          +                    }
+          +                }
+          +
+          +                SectionLabel {
+          +                    text: qsTr("Dimension details")
+          +                }
+          +
+          +                AppTextField {
+          +                    id: nameField
+          +                    Layout.fillWidth: true
+          +                    Layout.minimumWidth: 0
+          +                    placeholderText: qsTr("Display name (optional)")
+          +                }
+          +
+          +                AppTextField {
+          +                    id: identifierField
+          +                    Layout.fillWidth: true
+          +                    Layout.minimumWidth: 0
+          +                    placeholderText: qsTr("Identifier (optional, e.g. bedrockmap:a_overworld)")
+          +                }
+          +
+          +                RowLayout {
+          +                    Layout.fillWidth: true
+          +                    spacing: Theme.gapSmall
+          +
+          +                    AppTextField {
+          +                        id: offsetXField
+          +                        Layout.fillWidth: true
+          +                        Layout.minimumWidth: 0
+          +                        placeholderText: qsTr("Offset X (chunks)")
+          +                        validator: IntValidator {}
+          +                    }
+          +                    AppTextField {
+          +                        id: offsetZField
+          +                        Layout.fillWidth: true
+          +                        Layout.minimumWidth: 0
+          +                        placeholderText: qsTr("Offset Z (chunks)")
+          +                        validator: IntValidator {}
+          +                    }
+          +                }
           +
           +                Text {
           +                    Layout.fillWidth: true
-          +                    text: root.clipboardInfo.sourceWorldName
-          +                          ? qsTr("Copied from: %1 / %2").arg(root.clipboardInfo.sourceWorldName || "")
-          +                                                           .arg(root.clipboardInfo.sourceDimensionName || "")
-          +                          : qsTr("No dimension bundle in clipboard. Export a dimension first.")
-          +                    color: root.clipboardInfo.sourceWorldName ? Theme.text : Theme.muted
-          +                    font.pixelSize: Theme.fontMedium
+          +                    text: qsTr("One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.")
+          +                    color: Theme.muted
+          +                    font.pixelSize: Theme.fontSmall
           +                    wrapMode: Text.Wrap
           +                }
-          +                Text {
+          +
+          +                Rectangle {
           +                    Layout.fillWidth: true
-          +                    visible: !!root.clipboardInfo.sourceWorldName
-          +                    text: qsTr("Chunk range: %1..%2 , %3..%4")
-          +                        .arg(root.clipboardInfo.minChunkX)
-          +                        .arg(root.clipboardInfo.maxChunkX)
-          +                        .arg(root.clipboardInfo.minChunkZ)
-          +                        .arg(root.clipboardInfo.maxChunkZ)
-          +                    color: Theme.muted
-          +                    font.pixelSize: Theme.fontSmall
+          +                    visible: root.teleportCommand.length > 0
+          +                    radius: Theme.radiusMedium
+          +                    color: Theme.surfaceAlt
+          +                    implicitHeight: commandColumn.implicitHeight + Theme.gapMedium * 2
+          +
+          +                    ColumnLayout {
+          +                        id: commandColumn
+          +                        anchors.fill: parent
+          +                        anchors.margins: Theme.gapMedium
+          +                        spacing: Theme.gapTiny
+          +
+          +                        Text {
+          +                            Layout.fillWidth: true
+          +                            text: qsTr("Enter in Minecraft:")
+          +                            color: Theme.muted
+          +                            font.pixelSize: Theme.fontSmall
+          +                            wrapMode: Text.Wrap
+          +                        }
+          +                        Text {
+          +                            Layout.fillWidth: true
+          +                            text: root.teleportCommand
+          +                            color: Theme.text
+          +                            font.pixelSize: Theme.fontMedium
+          +                            wrapMode: Text.WrapAnywhere
+          +                            selectByMouse: !Theme.touch
+          +                        }
+          +                        AppButton {
+          +                            Layout.alignment: Qt.AlignLeft
+          +                            text: qsTr("Copy command")
+          +                            onClicked: {
+          +                                if (root.controller) root.controller.copyText(root.teleportCommand)
+          +                                App.notifications.info(qsTr("Command copied."))
+          +                            }
+          +                        }
+          +                    }
           +                }
-          +            }
-          +        }
           +
-          +        SectionLabel {
-          +            text: qsTr("Dimension details")
-          +        }
+          +                SectionLabel {
+          +                    text: qsTr("Tools")
+          +                }
           +
-          +        AppTextField {
-          +            id: nameField
-          +            Layout.fillWidth: true
-          +            placeholderText: qsTr("Display name (optional)")
-          +        }
-          +
-          +        AppTextField {
-          +            id: identifierField
-          +            Layout.fillWidth: true
-          +            placeholderText: qsTr("Identifier (optional, e.g. bedrockmap:a_overworld)")
-          +        }
-          +
-          +        RowLayout {
-          +            Layout.fillWidth: true
-          +            spacing: Theme.gapSmall
-          +
-          +            AppTextField {
-          +                id: offsetXField
-          +                Layout.fillWidth: true
-          +                placeholderText: qsTr("Offset X (chunks)")
-          +                validator: IntValidator {}
-          +            }
-          +            AppTextField {
-          +                id: offsetZField
-          +                Layout.fillWidth: true
-          +                placeholderText: qsTr("Offset Z (chunks)")
-          +                validator: IntValidator {}
-          +            }
-          +        }
-          +
-          +        Text {
-          +            Layout.fillWidth: true
-          +            text: qsTr("One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.")
-          +            color: Theme.muted
-          +            font.pixelSize: Theme.fontSmall
-          +            wrapMode: Text.Wrap
-          +        }
-          +
-          +        Rectangle {
-          +            Layout.fillWidth: true
-          +            visible: root.teleportCommand.length > 0
-          +            radius: Theme.radiusMedium
-          +            color: Theme.surfaceAlt
-          +            implicitHeight: commandColumn.implicitHeight + Theme.gapMedium * 2
-          +
-          +            ColumnLayout {
-          +                id: commandColumn
-          +                anchors.fill: parent
-          +                anchors.margins: Theme.gapMedium
-          +                spacing: Theme.gapTiny
-          +
-          +                Text {
+          +                Flow {
           +                    Layout.fillWidth: true
-          +                    text: qsTr("Enter in Minecraft:")
-          +                    color: Theme.muted
-          +                    font.pixelSize: Theme.fontSmall
-          +                }
-          +                Text {
-          +                    Layout.fillWidth: true
-          +                    text: root.teleportCommand
-          +                    color: Theme.text
-          +                    font.pixelSize: Theme.fontMedium
-          +                    wrapMode: Text.WrapAnywhere
-          +                }
-          +                AppButton {
-          +                    text: qsTr("Copy command")
-          +                    onClicked: {
-          +                        if (root.controller) root.controller.copyText(root.teleportCommand)
-          +                        App.notifications.info(qsTr("Command copied."))
+          +                    spacing: Theme.gapSmall
+          +
+          +                    AppButton {
+          +                        text: qsTr("Export pack")
+          +                        onClicked: {
+          +                            exportPackDialog.selectedFile = FileDialogSupport.selectedUrl(exportPackDialog, "bedrockmap_dimensions.mcpack")
+          +                            exportPackDialog.open()
+          +                        }
+          +                    }
+          +                    AppButton {
+          +                        text: qsTr("Export current dimension")
+          +                        onClicked: {
+          +                            exportDimensionDialog.dimension = root.controller ? root.controller.dimension : 0
+          +                            exportDimensionDialog.selectedFile =
+          +                                FileDialogSupport.selectedUrl(exportDimensionDialog, "dimension.bdim")
+          +                            exportDimensionDialog.open()
+          +                        }
           +                    }
           +                }
           +            }
           +        }
           +
-          +        Item {
-          +            Layout.fillWidth: true
-          +            Layout.fillHeight: true
-          +        }
-          +
           +        RowLayout {
           +            Layout.fillWidth: true
           +            spacing: Theme.gapSmall
           +
-          +            AppButton {
-          +                text: qsTr("Export pack")
-          +                onClicked: {
-          +                    exportPackDialog.selectedFile = FileDialogSupport.selectedUrl(exportPackDialog, "bedrockmap_dimensions.mcpack")
-          +                    exportPackDialog.open()
-          +                }
-          +            }
-          +            AppButton {
-          +                text: qsTr("Export current dimension")
-          +                onClicked: {
-          +                    exportDimensionDialog.dimension = root.controller ? root.controller.dimension : 0
-          +                    exportDimensionDialog.selectedFile =
-          +                        FileDialogSupport.selectedUrl(exportDimensionDialog, "dimension.bdim")
-          +                    exportDimensionDialog.open()
-          +                }
-          +            }
           +            Item {
           +                Layout.fillWidth: true
           +            }
+          +
           +            AppButton {
           +                text: qsTr("Cancel")
           +                onClicked: root.close()
@@ -1492,6 +1526,534 @@ jobs:
           +        controller: workspace.mapController
                }
            }
+          diff --git a/translations/en.ts b/translations/en.ts
+          index 8cca319..40930e0 100644
+          --- a/translations/en.ts
+          +++ b/translations/en.ts
+          @@ -713,6 +713,10 @@
+                   <source>Apply</source>
+                   <translation>Apply</translation>
+               </message>
+          +    <message>
+          +        <source>+ Add dimension</source>
+          +        <translation>+ Add dimension</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>DataKeyTreeModel</name>
+          @@ -1297,6 +1301,29 @@
+                   <source>Loading region…</source>
+                   <translation>Loading region…</translation>
+               </message>
+          +    <message>
+          +        <source>Dimension bundles (*.bdim)</source>
+          +        <translation>Dimension bundles (*.bdim)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export whole dimension</source>
+          +        <translation>Export whole dimension</translation>
+          +    </message>    <message>
+          +        <source>Dimension %1</source>
+          +        <translation>Dimension %1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Nether</source>
+          +        <translation>Nether</translation>
+          +    </message>
+          +    <message>
+          +        <source>Overworld</source>
+          +        <translation>Overworld</translation>
+          +    </message>
+          +    <message>
+          +        <source>The End</source>
+          +        <translation>The End</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>MapContextMenu</name>
+          @@ -1376,6 +1403,14 @@
+                   <source>Open chunk editor</source>
+                   <translation type="unfinished"></translation>
+               </message>
+          +    <message>
+          +        <source>Copy whole dimension</source>
+          +        <translation>Copy whole dimension</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export whole dimension</source>
+          +        <translation>Export whole dimension</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>MapController</name>
+          @@ -1451,6 +1486,66 @@
+                   <source>The region could not be imported.</source>
+                   <translation>The region could not be imported.</translation>
+               </message>
+          +    <message>
+          +        <source>Copying dimension…</source>
+          +        <translation>Copying dimension…</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not export the behavior pack: %1</source>
+          +        <translation>Could not export the behavior pack: %1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not install the dimension declaration: %1</source>
+          +        <translation>Could not install the dimension declaration: %1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not read the dimension file: %1</source>
+          +        <translation>Could not read the dimension file: %1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not write the dimension file: %1</source>
+          +        <translation>Could not write the dimension file: %1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension %1 already exists in this world.</source>
+          +        <translation>Dimension %1 already exists in this world.</translation>
+          +    </message>
+          +    <message>
+          +        <source>Exporting dimension…</source>
+          +        <translation>Exporting dimension…</translation>
+          +    </message>
+          +    <message>
+          +        <source>Importing third-party dimension…</source>
+          +        <translation>Importing third-party dimension…</translation>
+          +    </message>
+          +    <message>
+          +        <source>No free dimension ID is available.</source>
+          +        <translation>No free dimension ID is available.</translation>
+          +    </message>
+          +    <message>
+          +        <source>Some imported chunks could not be staged.</source>
+          +        <translation>Some imported chunks could not be staged.</translation>
+          +    </message>
+          +    <message>
+          +        <source>The clipboard does not contain a copied dimension.</source>
+          +        <translation>The clipboard does not contain a copied dimension.</translation>
+          +    </message>
+          +    <message>
+          +        <source>The clipboard does not contain a valid dimension bundle.</source>
+          +        <translation>The clipboard does not contain a valid dimension bundle.</translation>
+          +    </message>
+          +    <message>
+          +        <source>The dimension bundle contains no chunks.</source>
+          +        <translation>The dimension bundle contains no chunks.</translation>
+          +    </message>
+          +    <message>
+          +        <source>This dimension has no chunks to copy.</source>
+          +        <translation>This dimension has no chunks to copy.</translation>
+          +    </message>
+          +    <message>
+          +        <source>This dimension has no chunks to export.</source>
+          +        <translation>This dimension has no chunks to export.</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>MapFilterPanel</name>
+          @@ -2861,6 +2956,10 @@
+                   <source>Marker color</source>
+                   <translation type="unfinished"></translation>
+               </message>
+          +    <message>
+          +        <source>Terrain diagnostic overlay</source>
+          +        <translation>Terrain diagnostic overlay</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>SettingsViewModel</name>
+          @@ -3167,6 +3266,125 @@ AO %1 | Shadows %2 | Bevel %3</source>
+           AO %1 | Shadows %2 | Bevel %3</translation>
+               </message>
+           </context>
+          +<context>
+          +    <name>ThirdPartyDimensionDialog</name>
+          +    <message>
+          +        <source>Add</source>
+          +        <translation>Add</translation>
+          +    </message>
+          +    <message>
+          +        <source>Add third-party dimension</source>
+          +        <translation>Add third-party dimension</translation>
+          +    </message>
+          +    <message>
+          +        <source>Behavior packs (*.mcpack)</source>
+          +        <translation>Behavior packs (*.mcpack)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Cancel</source>
+          +        <translation>Cancel</translation>
+          +    </message>
+          +    <message>
+          +        <source>Chunk range: %1..%2 , %3..%4</source>
+          +        <translation>Chunk range: %1..%2 , %3..%4</translation>
+          +    </message>
+          +    <message>
+          +        <source>Clipboard</source>
+          +        <translation>Clipboard</translation>
+          +    </message>
+          +    <message>
+          +        <source>Command copied.</source>
+          +        <translation>Command copied.</translation>
+          +    </message>
+          +    <message>
+          +        <source>Copied from: %1 / %2</source>
+          +        <translation>Copied from: %1 / %2</translation>
+          +    </message>
+          +    <message>
+          +        <source>Copy command</source>
+          +        <translation>Copy command</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension %1 registered (ID %2).</source>
+          +        <translation>Dimension %1 registered (ID %2).</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension bundles (*.bdim *.bchks)</source>
+          +        <translation>Dimension bundles (*.bdim *.bchks)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension bundles (*.bdim)</source>
+          +        <translation>Dimension bundles (*.bdim)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension details</source>
+          +        <translation>Dimension details</translation>
+          +    </message>
+          +    <message>
+          +        <source>Display name (optional)</source>
+          +        <translation>Display name (optional)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Enter in Minecraft:</source>
+          +        <translation>Enter in Minecraft:</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export current dimension</source>
+          +        <translation>Export current dimension</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export dimension bundle</source>
+          +        <translation>Export dimension bundle</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export pack</source>
+          +        <translation>Export pack</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export universal behavior pack</source>
+          +        <translation>Export universal behavior pack</translation>
+          +    </message>
+          +    <message>
+          +        <source>File</source>
+          +        <translation>File</translation>
+          +    </message>
+          +    <message>
+          +        <source>Identifier (optional, e.g. bedrockmap:a_overworld)</source>
+          +        <translation>Identifier (optional, e.g. bedrockmap:a_overworld)</translation>
+          +    </message>
+          +    <message>
+          +        <source>No dimension bundle in clipboard.</source>
+          +        <translation>No dimension bundle in clipboard.</translation>
+          +    </message>
+          +    <message>
+          +        <source>No dimension bundle in clipboard. Export a dimension first.</source>
+          +        <translation>No dimension bundle in clipboard. Export a dimension first.</translation>
+          +    </message>
+          +    <message>
+          +        <source>Offset X (chunks)</source>
+          +        <translation>Offset X (chunks)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Offset Z (chunks)</source>
+          +        <translation>Offset Z (chunks)</translation>
+          +    </message>
+          +    <message>
+          +        <source>One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.</source>
+          +        <translation>One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.</translation>
+          +    </message>
+          +    <message>
+          +        <source>Select dimension bundle</source>
+          +        <translation>Select dimension bundle</translation>
+          +    </message>
+          +    <message>
+          +        <source>Source</source>
+          +        <translation>Source</translation>
+          +    </message>
+          +    <message>
+          +        <source>Tools</source>
+          +        <translation>Tools</translation>
+          +    </message>
+          +</context>
+           <context>
+               <name>ToolsPage</name>
+               <message>
+          diff --git a/translations/zh_CN.ts b/translations/zh_CN.ts
+          index 8965e12..8534c21 100644
+          --- a/translations/zh_CN.ts
+          +++ b/translations/zh_CN.ts
+          @@ -713,6 +713,10 @@
+                   <source>Apply</source>
+                   <translation>应用</translation>
+               </message>
+          +    <message>
+          +        <source>+ Add dimension</source>
+          +        <translation>+ 添加维度</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>DataKeyTreeModel</name>
+          @@ -1297,6 +1301,29 @@
+                   <source>Loading region…</source>
+                   <translation>正在读取区域……</translation>
+               </message>
+          +    <message>
+          +        <source>Dimension bundles (*.bdim)</source>
+          +        <translation>维度包 (*.bdim)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export whole dimension</source>
+          +        <translation>导出整个维度</translation>
+          +    </message>    <message>
+          +        <source>Dimension %1</source>
+          +        <translation>维度 %1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Nether</source>
+          +        <translation>下界</translation>
+          +    </message>
+          +    <message>
+          +        <source>Overworld</source>
+          +        <translation>主世界</translation>
+          +    </message>
+          +    <message>
+          +        <source>The End</source>
+          +        <translation>末地</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>MapContextMenu</name>
+          @@ -1376,6 +1403,14 @@
+                   <source>Open chunk editor</source>
+                   <translation type="unfinished">打开区块编辑器</translation>
+               </message>
+          +    <message>
+          +        <source>Copy whole dimension</source>
+          +        <translation>复制整个维度</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export whole dimension</source>
+          +        <translation>导出整个维度</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>MapController</name>
+          @@ -1451,6 +1486,66 @@
+                   <source>The region could not be imported.</source>
+                   <translation>无法导入区域。</translation>
+               </message>
+          +    <message>
+          +        <source>Copying dimension…</source>
+          +        <translation>正在复制维度…</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not export the behavior pack: %1</source>
+          +        <translation>无法导出行为包：%1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not install the dimension declaration: %1</source>
+          +        <translation>无法安装维度声明：%1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not read the dimension file: %1</source>
+          +        <translation>无法读取维度文件：%1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Could not write the dimension file: %1</source>
+          +        <translation>无法写入维度文件：%1</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension %1 already exists in this world.</source>
+          +        <translation>此世界中已存在维度 %1。</translation>
+          +    </message>
+          +    <message>
+          +        <source>Exporting dimension…</source>
+          +        <translation>正在导出维度…</translation>
+          +    </message>
+          +    <message>
+          +        <source>Importing third-party dimension…</source>
+          +        <translation>正在导入第三方维度…</translation>
+          +    </message>
+          +    <message>
+          +        <source>No free dimension ID is available.</source>
+          +        <translation>没有可用的维度 ID。</translation>
+          +    </message>
+          +    <message>
+          +        <source>Some imported chunks could not be staged.</source>
+          +        <translation>部分导入的区块无法暂存。</translation>
+          +    </message>
+          +    <message>
+          +        <source>The clipboard does not contain a copied dimension.</source>
+          +        <translation>剪贴板中没有复制的维度。</translation>
+          +    </message>
+          +    <message>
+          +        <source>The clipboard does not contain a valid dimension bundle.</source>
+          +        <translation>剪贴板中没有有效的维度包。</translation>
+          +    </message>
+          +    <message>
+          +        <source>The dimension bundle contains no chunks.</source>
+          +        <translation>维度包中没有区块。</translation>
+          +    </message>
+          +    <message>
+          +        <source>This dimension has no chunks to copy.</source>
+          +        <translation>该维度没有可复制的区块。</translation>
+          +    </message>
+          +    <message>
+          +        <source>This dimension has no chunks to export.</source>
+          +        <translation>该维度没有可导出的区块。</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>MapFilterPanel</name>
+          @@ -2861,6 +2956,10 @@
+                   <source>Marker color</source>
+                   <translation>标记颜色</translation>
+               </message>
+          +    <message>
+          +        <source>Terrain diagnostic overlay</source>
+          +        <translation>地形诊断显示层</translation>
+          +    </message>
+           </context>
+           <context>
+               <name>SettingsViewModel</name>
+          @@ -3167,6 +3266,125 @@ AO %1 | Shadows %2 | Bevel %3</source>
+           AO %1 | 阴影 %2 | 倒角 %3</translation>
+               </message>
+           </context>
+          +<context>
+          +    <name>ThirdPartyDimensionDialog</name>
+          +    <message>
+          +        <source>Add</source>
+          +        <translation>添加</translation>
+          +    </message>
+          +    <message>
+          +        <source>Add third-party dimension</source>
+          +        <translation>添加第三方维度</translation>
+          +    </message>
+          +    <message>
+          +        <source>Behavior packs (*.mcpack)</source>
+          +        <translation>行为包 (*.mcpack)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Cancel</source>
+          +        <translation>取消</translation>
+          +    </message>
+          +    <message>
+          +        <source>Chunk range: %1..%2 , %3..%4</source>
+          +        <translation>区块范围：%1..%2，%3..%4</translation>
+          +    </message>
+          +    <message>
+          +        <source>Clipboard</source>
+          +        <translation>剪贴板</translation>
+          +    </message>
+          +    <message>
+          +        <source>Command copied.</source>
+          +        <translation>指令已复制。</translation>
+          +    </message>
+          +    <message>
+          +        <source>Copied from: %1 / %2</source>
+          +        <translation>复制自：%1 / %2</translation>
+          +    </message>
+          +    <message>
+          +        <source>Copy command</source>
+          +        <translation>复制指令</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension %1 registered (ID %2).</source>
+          +        <translation>维度 %1 已注册（ID %2）。</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension bundles (*.bdim *.bchks)</source>
+          +        <translation>维度包 (*.bdim *.bchks)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension bundles (*.bdim)</source>
+          +        <translation>维度包 (*.bdim)</translation>
+          +    </message>
+          +    <message>
+          +        <source>Dimension details</source>
+          +        <translation>维度信息</translation>
+          +    </message>
+          +    <message>
+          +        <source>Display name (optional)</source>
+          +        <translation>显示名称（可选）</translation>
+          +    </message>
+          +    <message>
+          +        <source>Enter in Minecraft:</source>
+          +        <translation>在 Minecraft 中输入：</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export current dimension</source>
+          +        <translation>导出当前维度</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export dimension bundle</source>
+          +        <translation>导出维度包</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export pack</source>
+          +        <translation>导出行为包</translation>
+          +    </message>
+          +    <message>
+          +        <source>Export universal behavior pack</source>
+          +        <translation>导出通用行为包</translation>
+          +    </message>
+          +    <message>
+          +        <source>File</source>
+          +        <translation>文件</translation>
+          +    </message>
+          +    <message>
+          +        <source>Identifier (optional, e.g. bedrockmap:a_overworld)</source>
+          +        <translation>标识符（可选，例如 bedrockmap:a_overworld）</translation>
+          +    </message>
+          +    <message>
+          +        <source>No dimension bundle in clipboard.</source>
+          +        <translation>剪贴板中没有维度包。</translation>
+          +    </message>
+          +    <message>
+          +        <source>No dimension bundle in clipboard. Export a dimension first.</source>
+          +        <translation>剪贴板中没有维度包，请先导出一个维度。</translation>
+          +    </message>
+          +    <message>
+          +        <source>Offset X (chunks)</source>
+          +        <translation>X 偏移（区块）</translation>
+          +    </message>
+          +    <message>
+          +        <source>Offset Z (chunks)</source>
+          +        <translation>Z 偏移（区块）</translation>
+          +    </message>
+          +    <message>
+          +        <source>One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.</source>
+          +        <translation>将在此世界安装一个通用行为包。之后每添加一个维度只需向其中写入声明，无需重装。需要 Minecraft 1.26.50 或更高版本。</translation>
+          +    </message>
+          +    <message>
+          +        <source>Select dimension bundle</source>
+          +        <translation>选择维度包</translation>
+          +    </message>
+          +    <message>
+          +        <source>Source</source>
+          +        <translation>来源</translation>
+          +    </message>
+          +    <message>
+          +        <source>Tools</source>
+          +        <translation>工具</translation>
+          +    </message>
+          +</context>
+           <context>
+               <name>ToolsPage</name>
+               <message>
           PATCH
           if git apply --check /tmp/dimension-feature.patch 2>/dev/null; then
             git apply /tmp/dimension-feature.patch
