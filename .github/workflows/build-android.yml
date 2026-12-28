@@ -324,21 +324,6 @@ jobs:
       - name: Apply third-party dimension feature (idempotent)
         run: |
           cat > /tmp/dimension-feature.patch <<'PATCH'
-          diff --git a/bedrock-level b/bedrock-level
-          deleted file mode 160000
-          index 63f8898..0000000
-          --- a/bedrock-level
-          +++ /dev/null
-          @@ -1 +0,0 @@
-          -Subproject commit 63f8898548d6304e07653a108219723e4b822745
-          diff --git a/bedrock-level b/bedrock-level
-          new file mode 120000
-          index 0000000..c0a2277
-          --- /dev/null
-          +++ b/bedrock-level
-          @@ -0,0 +1 @@
-          +/tmp/bl-src
-          \ No newline at end of file
           diff --git a/src/base/binaryclipboard.cpp b/src/base/binaryclipboard.cpp
           index 9ec9c1a..ddc754f 100644
           --- a/src/base/binaryclipboard.cpp
