@@ -304,83 +304,11 @@ jobs:
                '        // available as an explicit override because some Android drivers fail\n'
                '        // to create the surface used by QQuickRhiItem.\n'
                '        if (backend == QStringLiteral("automatic") || backend == QStringLiteral("d3d11")) backend = QStringLiteral("opengl");',
-               '        // BEDROCKMAP_SAFE_GL_DIAG: keep OpenGL ES as the automatic default to\n'
-               '        // recover startup; Vulkan remains selectable in Settings.\n'
+               '        // BEDROCKMAP_ANDROID_CHIP_BACKEND: Qt 6.11 QRhi OpenGL ES loses terrain\n'
+               '        // page-table / overview residency on Kirin and Snapdragon SoCs; Vulkan\n'
+               '        // is verified working. Other chips keep OpenGL ES. Settings can override.\n'
                '        if (backend == QStringLiteral("automatic") || backend == QStringLiteral("d3d11"))\n'
-               '            backend = QStringLiteral("opengl");')
-
-          # 7b. Boot trace (visible without root) + QML load error reporting
-          edit('src/quick/main.cpp',
-               '#include <QGuiApplication>\n',
-               '#include <QGuiApplication>\n'
-               '#include <QDir>\n'
-               '#include <QFile>\n'
-               '#include <QStandardPaths>\n')
-
-          edit('src/quick/main.cpp',
-               '    void setupGraphicsBackend() {',
-               '    // BEDROCKMAP_BOOT_TRACE: write startup checkpoints + Qt/QQml errors.\n'
-               '    void bootTrace(const char* step) {\n'
-               '        static bool firstWrite = true;\n'
-               '        const QIODevice::OpenMode mode = firstWrite ? QIODevice::WriteOnly\n'
-               '                                                   : (QIODevice::WriteOnly | QIODevice::Append);\n'
-               '        firstWrite = false;\n'
-               '        QStringList dirs;\n'
-               '#if defined(Q_OS_ANDROID)\n'
-               '        // App-private external files: readable without storage permission.\n'
-               '        dirs << QStringLiteral("/sdcard/Android/data/io.github.hhhxiao.bedrockmap/files");\n'
-               '#endif\n'
-               '        const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);\n'
-               '        const QString dl = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);\n'
-               '        if (!docs.isEmpty()) dirs << docs;\n'
-               '        if (!dl.isEmpty()) dirs << dl;\n'
-               '        for (const QString& base : dirs) {\n'
-               '            const QString dir = base + QStringLiteral("/BedrockMap");\n'
-               '            if (!QDir().mkpath(dir)) continue;\n'
-               '            QFile f(dir + QStringLiteral("/boot-trace.txt"));\n'
-               '            if (f.open(mode)) f.write(QByteArray(step) + "\\n");\n'
-               '        }\n'
-               '    }\n\n'
-               '    void setupGraphicsBackend() {')
-
-          edit('src/quick/main.cpp',
-               '    QGuiApplication app(argc, argv);\n',
-               '    QGuiApplication app(argc, argv);\n'
-               '    bootTrace("1 app");\n')
-
-          edit('src/quick/main.cpp',
-               '    setupGraphicsBackend();\n',
-               '    setupGraphicsBackend();\n'
-               '    bootTrace(("3 backend=" + QByteArray(qgetenv("QSG_RHI_BACKEND"))).constData());\n')
-
-          edit('src/quick/main.cpp',
-               '    appContext.initialize(app);\n',
-               '    appContext.initialize(app);\n'
-               '    bootTrace("4 context");\n')
-
-          edit('src/quick/main.cpp',
-               '    engine.loadFromModule("BedrockMap", "Main");\n'
-               '    if (engine.rootObjects().isEmpty()) return 1;',
-               '    // Capture QQml load errors into boot-trace.txt (no logcat needed).\n'
-               '    static QtMessageHandler bootPrevHandler = nullptr;\n'
-               '    bootPrevHandler = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {\n'
-               '        if (type >= QtWarningMsg)\n'
-               '            bootTrace((QByteArray("QT ") + (ctx.file ? ctx.file : "?") + ":" + QByteArray::number(ctx.line) + " " + msg.toUtf8()).constData());\n'
-               '        if (bootPrevHandler) bootPrevHandler(type, ctx, msg);\n'
-               '    });\n'
-               '    bootTrace("5 qml load start");\n'
-               '    engine.loadFromModule("BedrockMap", "Main");\n'
-               '    qInstallMessageHandler(bootPrevHandler);\n'
-               '    if (engine.rootObjects().isEmpty()) {\n'
-               '        bootTrace("6 qml FAIL");\n'
-               '        return 1;\n'
-               '    }\n'
-               '    bootTrace("6 qml OK");')
-
-          edit('src/quick/main.cpp',
-               '    return app.exec();\n',
-               '    bootTrace("7 exec");\n'
-               '    return app.exec();\n')
+               '            backend = androidPrefersVulkan() ? QStringLiteral("vulkan") : QStringLiteral("opengl");')
 
           # 8. Qt 6.10+ qmltyperegistrar base-type fix
           edit('src/include/model/worldlistmodel.h',
@@ -1517,13 +1445,16 @@ jobs:
           +                            font.pixelSize: Theme.fontSmall
           +                            wrapMode: Text.Wrap
           +                        }
-          +                        Text {
+          +                        AppTextArea {
           +                            Layout.fillWidth: true
+          +                            readOnly: true
+          +                            selectByMouse: !Theme.touch
           +                            text: root.teleportCommand
           +                            color: Theme.text
           +                            font.pixelSize: Theme.fontMedium
-          +                            wrapMode: Text.WrapAnywhere
-          +                            selectByMouse: !Theme.touch
+          +                            wrapMode: TextEdit.WrapAnywhere
+          +                            background: null
+          +                            implicitHeight: Math.max(Theme.ui(48), contentHeight + topPadding + bottomPadding)
           +                        }
           +                        AppButton {
           +                            Layout.alignment: Qt.AlignLeft
