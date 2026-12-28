@@ -48,13 +48,16 @@ jobs:
       - name: Checkout (with submodules)
         uses: actions/checkout@v4
         with:
+          # 固定到 1.8.0-beta1：后续主线重构了 terrainframe.h 等渲染结构，
+          # 与本工作流的补丁锚点不兼容；固定基线可确保补丁稳定应用。
+          ref: 342a9d20045a18cd459f099368702cec5de53c80
           submodules: recursive
           fetch-depth: 0
 
-      # ---------- 1b. 自动打上“放大后地图变棋盘格”的修复（幂等） ----------
+      # ---------- 1b. 芯片识别后端 + 可开关地形诊断层（幂等） ----------
       # 手机上手工改 C++ 很容易漏改，所以由 CI 直接改源码：
       #   - 已含修复标记 -> 跳过
-      #   - 否则整段替换 takeLayer 驱逐逻辑（原版 / 上一版修复都能覆盖）
+      #   - 否则应用芯片识别 Vulkan 默认后端、诊断显示层、highp 与 Q_OBJECT 修复
       # ---------- 1b. 修复上游 Android 渲染后端默认选择（幂等） ----------
       # 上游 1.8.0-beta1 在 Android 上把 "automatic" 强制成 OpenGL ES：
       #   src/quick/main.cpp: setupGraphicsBackend()
@@ -324,6 +327,14 @@ jobs:
       - name: Apply third-party dimension feature (idempotent)
         run: |
           cat > /tmp/dimension-feature.patch <<'PATCH'
+          diff --git a/res/icons/ui/export_dimension.svg b/res/icons/ui/export_dimension.svg
+          new file mode 100644
+          index 0000000..694915b
+          --- /dev/null
+          +++ b/res/icons/ui/export_dimension.svg
+          @@ -0,0 +1,2 @@
+          +<?xml version="1.0" encoding="UTF-8"?>
+          +<svg xmlns="http://www.w3.org/2000/svg" id="Outline" viewBox="0 0 24 24" width="512" height="512"><path d="M12,1.5,2.5,6.75,12,12l9.5-5.25L12,1.5Zm0,2.42,5.86,3.24L12,10.4,6.14,7.16,12,3.92Z"/><path d="M12,13a1,1,0,0,0-1,1v3.586L9.707,15.293a1,1,0,0,0-1.414,1.414l3.5,3.5a1,1,0,0,0,1.414,0l3.5-3.5a1,1,0,0,0-1.414-1.414L13,17.586V14a1,1,0,0,0-1-1Z"/><path d="M3,16a1,1,0,0,0-1,1v2a4,4,0,0,0,4,4h2a1,1,0,0,0,0-2H6a2,2,0,0,1-2-2v-2a1,1,0,0,0-1-1Zm18,0a1,1,0,0,0-1,1v2a2,2,0,0,1-2,2h-2a1,1,0,0,0,0,2h2a4,4,0,0,0,4-4v-2a1,1,0,0,0-1-1Z"/></svg>
           diff --git a/src/base/binaryclipboard.cpp b/src/base/binaryclipboard.cpp
           index 9ec9c1a..ddc754f 100644
           --- a/src/base/binaryclipboard.cpp
@@ -1098,6 +1109,26 @@ jobs:
                        AppButton {
                            text: qsTr("Cancel")
                            onClicked: root.close()
+          diff --git a/src/qml/Main.qml b/src/qml/Main.qml
+          index 7763a92..6340680 100644
+          --- a/src/qml/Main.qml
+          +++ b/src/qml/Main.qml
+          @@ -462,6 +462,15 @@ Window {
+                                   enabled: window.activeSession && window.activeSession.titleBarSaveEnabled
+                                   onClicked: window.saveActiveSession()
+                               },
+          +                    AppIconButton {
+          +                        visible: window.sessionTitleBarActions && window.activeSession
+          +                                 && window.activeSession.titleBarNavigationVisible && !!window.worldWorkspace
+          +                                 && !!window.worldWorkspace.mapController
+          +                        iconName: "export_dimension"
+          +                        label: qsTr("Export current dimension")
+          +                        enabled: window.worldWorkspace && !window.worldWorkspace.mapController.operationRunning
+          +                        onClicked: window.worldWorkspace.exportCurrentDimension()
+          +                    },
+                               AppIconButton {
+                                   visible: window.sessionTitleBarActions
+                                   iconName: "exit"
           diff --git a/src/qml/MapCanvas.qml b/src/qml/MapCanvas.qml
           index abd162f..dab5834 100644
           --- a/src/qml/MapCanvas.qml
@@ -1499,11 +1530,47 @@ jobs:
           +        }
           +    }
           +}
+          diff --git a/src/qml/WorkspaceSidebar.qml b/src/qml/WorkspaceSidebar.qml
+          index d9da0da..65813e6 100644
+          --- a/src/qml/WorkspaceSidebar.qml
+          +++ b/src/qml/WorkspaceSidebar.qml
+          @@ -14,6 +14,7 @@ Rectangle {
+           
+               signal entryRequested(var entry)
+               signal saveRequested
+          +    signal exportDimensionRequested
+               signal closeRequested
+           
+               width: Theme.sidebarCollapsedWidth
+          @@ -96,6 +97,14 @@ Rectangle {
+                       enabled: !!sidebar.session && sidebar.session.canSave
+                       onClicked: sidebar.saveRequested()
+                   }
+          +        AppIconButton {
+          +            x: (parent.width - width) / 2
+          +            iconName: "export_dimension"
+          +            label: qsTr("Export current dimension")
+          +            visible: !!sidebar.session && sidebar.session.titleBarNavigationVisible
+          +            enabled: visible
+          +            onClicked: sidebar.exportDimensionRequested()
+          +        }
+                   AppIconButton {
+                       x: (parent.width - width) / 2
+                       iconName: "exit"
           diff --git a/src/qml/WorldWorkspace.qml b/src/qml/WorldWorkspace.qml
-          index 70d16c2..79b743b 100644
+          index 70d16c2..f23f172 100644
           --- a/src/qml/WorldWorkspace.qml
           +++ b/src/qml/WorldWorkspace.qml
-          @@ -289,10 +289,6 @@ Item {
+          @@ -285,14 +285,15 @@ Item {
+                   }
+               }
+           
+          +    function exportCurrentDimension() {
+          +        if (canvas && canvas.controller && !canvas.controller.operationRunning)
+          +            canvas.openDimensionExport()
+          +    }
+          +
+               function openCustomDimensionDialog() {
                    if (!mapController)
                        return
                    const options = mapController.customDimensionOptions()
@@ -1514,7 +1581,15 @@ jobs:
                    customDimensionDialog.openFor(options, mapController.dimension)
                }
                function toggleMapOverlay(name) {
-          @@ -885,5 +881,11 @@ Item {
+          @@ -828,6 +829,7 @@ Item {
+                   entries: workspace.workspaceEntries
+                   onEntryRequested: entry => workspace.activateWorkspaceEntry(entry)
+                   onSaveRequested: workspace.saveRequested()
+          +        onExportDimensionRequested: workspace.exportCurrentDimension()
+                   onCloseRequested: workspace.closeRequested()
+               }
+           
+          @@ -885,5 +887,11 @@ Item {
                CustomDimensionDialog {
                    id: customDimensionDialog
                    onDimensionAccepted: dimension => workspace.mapController.setDimension(dimension)
@@ -1527,7 +1602,7 @@ jobs:
                }
            }
           diff --git a/translations/en.ts b/translations/en.ts
-          index 8cca319..40930e0 100644
+          index 8cca319..1ddbbd3 100644
           --- a/translations/en.ts
           +++ b/translations/en.ts
           @@ -713,6 +713,10 @@
@@ -1541,7 +1616,17 @@ jobs:
            </context>
            <context>
                <name>DataKeyTreeModel</name>
-          @@ -1297,6 +1301,29 @@
+          @@ -1242,6 +1246,9 @@
+               <message>
+                   <source>Save settings</source>
+                   <translation type="unfinished"></translation>
+          +    </message>    <message>
+          +        <source>Export current dimension</source>
+          +        <translation>Export current dimension</translation>
+               </message>
+           </context>
+           <context>
+          @@ -1297,6 +1304,29 @@
                    <source>Loading region…</source>
                    <translation>Loading region…</translation>
                </message>
@@ -1571,7 +1656,7 @@ jobs:
            </context>
            <context>
                <name>MapContextMenu</name>
-          @@ -1376,6 +1403,14 @@
+          @@ -1376,6 +1406,14 @@
                    <source>Open chunk editor</source>
                    <translation type="unfinished"></translation>
                </message>
@@ -1586,7 +1671,7 @@ jobs:
            </context>
            <context>
                <name>MapController</name>
-          @@ -1451,6 +1486,66 @@
+          @@ -1451,6 +1489,66 @@
                    <source>The region could not be imported.</source>
                    <translation>The region could not be imported.</translation>
                </message>
@@ -1653,7 +1738,7 @@ jobs:
            </context>
            <context>
                <name>MapFilterPanel</name>
-          @@ -2861,6 +2956,10 @@
+          @@ -2861,6 +2959,10 @@
                    <source>Marker color</source>
                    <translation type="unfinished"></translation>
                </message>
@@ -1664,7 +1749,7 @@ jobs:
            </context>
            <context>
                <name>SettingsViewModel</name>
-          @@ -3167,6 +3266,125 @@ AO %1 | Shadows %2 | Bevel %3</source>
+          @@ -3167,6 +3269,125 @@ AO %1 | Shadows %2 | Bevel %3</source>
            AO %1 | Shadows %2 | Bevel %3</translation>
                </message>
            </context>
@@ -1790,8 +1875,18 @@ jobs:
            <context>
                <name>ToolsPage</name>
                <message>
+          @@ -3667,6 +3888,9 @@ Current version: %2</translation>
+               <message>
+                   <source>Close world</source>
+                   <translation type="unfinished"></translation>
+          +    </message>    <message>
+          +        <source>Export current dimension</source>
+          +        <translation>Export current dimension</translation>
+               </message>
+           </context>
+           <context>
           diff --git a/translations/zh_CN.ts b/translations/zh_CN.ts
-          index 8965e12..8534c21 100644
+          index 8965e12..0694242 100644
           --- a/translations/zh_CN.ts
           +++ b/translations/zh_CN.ts
           @@ -713,6 +713,10 @@
@@ -1805,7 +1900,17 @@ jobs:
            </context>
            <context>
                <name>DataKeyTreeModel</name>
-          @@ -1297,6 +1301,29 @@
+          @@ -1242,6 +1246,9 @@
+               <message>
+                   <source>Save settings</source>
+                   <translation>保存设置</translation>
+          +    </message>    <message>
+          +        <source>Export current dimension</source>
+          +        <translation>导出当前维度</translation>
+               </message>
+           </context>
+           <context>
+          @@ -1297,6 +1304,29 @@
                    <source>Loading region…</source>
                    <translation>正在读取区域……</translation>
                </message>
@@ -1835,7 +1940,7 @@ jobs:
            </context>
            <context>
                <name>MapContextMenu</name>
-          @@ -1376,6 +1403,14 @@
+          @@ -1376,6 +1406,14 @@
                    <source>Open chunk editor</source>
                    <translation type="unfinished">打开区块编辑器</translation>
                </message>
@@ -1850,7 +1955,7 @@ jobs:
            </context>
            <context>
                <name>MapController</name>
-          @@ -1451,6 +1486,66 @@
+          @@ -1451,6 +1489,66 @@
                    <source>The region could not be imported.</source>
                    <translation>无法导入区域。</translation>
                </message>
@@ -1917,7 +2022,7 @@ jobs:
            </context>
            <context>
                <name>MapFilterPanel</name>
-          @@ -2861,6 +2956,10 @@
+          @@ -2861,6 +2959,10 @@
                    <source>Marker color</source>
                    <translation>标记颜色</translation>
                </message>
@@ -1928,7 +2033,7 @@ jobs:
            </context>
            <context>
                <name>SettingsViewModel</name>
-          @@ -3167,6 +3266,125 @@ AO %1 | Shadows %2 | Bevel %3</source>
+          @@ -3167,6 +3269,125 @@ AO %1 | Shadows %2 | Bevel %3</source>
            AO %1 | 阴影 %2 | 倒角 %3</translation>
                </message>
            </context>
@@ -2054,6 +2159,16 @@ jobs:
            <context>
                <name>ToolsPage</name>
                <message>
+          @@ -3667,6 +3888,9 @@ Current version: %2</source>
+               <message>
+                   <source>Close world</source>
+                   <translation>关闭世界</translation>
+          +    </message>    <message>
+          +        <source>Export current dimension</source>
+          +        <translation>导出当前维度</translation>
+               </message>
+           </context>
+           <context>
           PATCH
           if git apply --check /tmp/dimension-feature.patch 2>/dev/null; then
             git apply /tmp/dimension-feature.patch
