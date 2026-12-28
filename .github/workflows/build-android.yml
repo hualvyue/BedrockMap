@@ -350,10 +350,18 @@ jobs:
           edit('src/quick/main.cpp',
                '    engine.loadFromModule("BedrockMap", "Main");\n'
                '    if (engine.rootObjects().isEmpty()) return 1;',
+               '    // Capture QQml load errors into boot-trace.txt (no logcat needed).\n'
+               '    static QtMessageHandler bootPrevHandler = nullptr;\n'
+               '    bootPrevHandler = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {\n'
+               '        if (type >= QtWarningMsg)\n'
+               '            bootTrace((QByteArray("QT ") + (ctx.file ? ctx.file : "?") + ":" + QByteArray::number(ctx.line) + " " + msg.toUtf8()).constData());\n'
+               '        if (bootPrevHandler) bootPrevHandler(type, ctx, msg);\n'
+               '    });\n'
                '    bootTrace("5 qml load start");\n'
                '    engine.loadFromModule("BedrockMap", "Main");\n'
+               '    qInstallMessageHandler(bootPrevHandler);\n'
                '    if (engine.rootObjects().isEmpty()) {\n'
-               '        bootTrace("6 qml FAIL (see logcat for QQml errors)");\n'
+               '        bootTrace("6 qml FAIL");\n'
                '        return 1;\n'
                '    }\n'
                '    bootTrace("6 qml OK");')
