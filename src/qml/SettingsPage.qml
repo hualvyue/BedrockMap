@@ -533,7 +533,7 @@ Item {
                     SettingGroup {
                         title: qsTr("Map view")
                         SettingSwitchRow {
-                            label: qsTr("Fixed oblique view (preview, browse only)")
+                            label: qsTr("Open maps in oblique view by default")
                             setting: "gpuOrthographicView"
                         }
                     }
@@ -592,6 +592,13 @@ Item {
                             setting: "gpuBrightness"
                             from: 0
                             to: 2
+                        }
+                        SettingSliderRow {
+                            label: qsTr("Contrast")
+                            setting: "gpuContrast"
+                            stepSize: 0.01
+                            from: 0.5
+                            to: 1.5
                         }
                         SettingSliderRow {
                             label: qsTr("Bevel strength")
@@ -1021,7 +1028,7 @@ Item {
         property string setting
         AppTextField {
             id: control
-            Layout.preferredWidth: Math.min(implicitWidth, row.trailingWidth)
+            Layout.preferredWidth: Math.min(Theme.ui(160), row.trailingWidth)
             Layout.maximumWidth: row.trailingWidth
             onEditingFinished: App.settings[row.setting] = text
         }

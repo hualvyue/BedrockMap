@@ -240,7 +240,11 @@ void NbtDocumentController::setImportedRootInitializer(NbtImportedRootInitialize
 
 NbtLevelDbPlan NbtDocumentController::prepareLevelDbChanges() {
     if (fileBacked()) return {};
-    auto plan = NbtLevelDbPlan::prepare(items_, original_raw_keys_, storage_.keyResolver, dirty_);
+    std::vector<NbtWriteRecord> records;
+    records.reserve(items_.size());
+    for (const auto& item : items_)
+        records.push_back({item.root.get(), item.label, item.raw_key, item.id, item.revision, item.modified, item.persisted});
+    auto plan = NbtLevelDbPlan::prepare(records, original_raw_keys_, storage_.keyResolver, dirty_);
     setError(plan.error);
     return plan;
 }
@@ -482,6 +486,16 @@ bool NbtDocumentController::replaceSingleRoot(std::unique_ptr<bl::nbt::compound_
 void NbtDocumentController::createNew() {
     replaceItems({}, {}, Mode::File, {}, QStringLiteral("Untitled"));
     markDirty();
+}
+
+bool NbtDocumentController::locateRecord(const std::function<bool(const NbtDocumentRecord&)>& matches) {
+    for (int index = 0; index < rootCount(); ++index) {
+        if (!matches(items_[index])) continue;
+        selectItem(index);
+        emit recordLocated();
+        return true;
+    }
+    return false;
 }
 
 void NbtDocumentController::selectItem(int index) {

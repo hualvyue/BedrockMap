@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <optional>
 #include <vector>
 
 #include "loader/worldsource.h"
@@ -14,6 +15,7 @@ struct WorldScanResult {
     std::vector<WorldSource> sources;
     std::vector<WorldMetadata> worlds;
     std::vector<WorldMetadata> recentWorlds;
+    QStringList missingRecentPaths;
 };
 
 class WorldScanService final : public QObject {
@@ -38,6 +40,7 @@ class WorldScanService final : public QObject {
     void loadingChanged();
     void errorChanged();
     void recentWorldsChanged();
+    void missingRecentPathsFound(const QStringList& paths);
     void partialWorldsChanged();
     void finished(bool scannedSources);
 
@@ -49,11 +52,17 @@ class WorldScanService final : public QObject {
 
     QFutureWatcher<WorldScanResult> watcher_;
     WorldScanResult result_;
-    QStringList recent_paths_;
-    bool scan_sources_{true};
+    struct Request {
+        QStringList recentPaths;
+        bool scanSources;
+        bool publishPartials;
+        QStringList customPaths;
+        bool scanLevi;
+    };
+    void launch(Request request);
+    std::optional<Request> pending_;
     bool active_scan_sources_{true};
     bool loading_{false};
-    bool restart_pending_{false};
     quint64 scan_generation_{0};
     QString error_;
 };

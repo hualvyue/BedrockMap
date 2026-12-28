@@ -21,6 +21,8 @@
 #include "loguru/loguru.hpp"
 #include "magic-enum/magic_enum.hpp"
 #include "model/chunkarea.h"
+#include "model/mapfilteroptions.h"
+#include "render/oblique.h"
 
 namespace {
     struct RegionFootprint {
@@ -61,51 +63,6 @@ namespace {
                dirty_modified);
     }
 
-    QVariantMap mapFilterOptions(const MapFilter& filter) {
-        QStringList blocks;
-        for (const auto& block : filter.blocks_list_) blocks.append(QString::fromStdString(block));
-        blocks.sort(Qt::CaseInsensitive);
-
-        QStringList actors;
-        for (const auto& actor : filter.actors_list_) actors.append(QString::fromStdString(actor));
-        actors.sort(Qt::CaseInsensitive);
-
-        QList<int> biomes;
-        for (const int biome : filter.biomes_list_) biomes.append(biome);
-        std::sort(biomes.begin(), biomes.end());
-        QVariantList biome_values;
-        for (const int biome : biomes) biome_values.append(biome);
-
-        QVariantMap result;
-        result.insert(QStringLiteral("blockBlackMode"), filter.block_black_mode_);
-        result.insert(QStringLiteral("blockList"), blocks);
-        result.insert(QStringLiteral("biomeBlackMode"), filter.biome_black_mode_);
-        result.insert(QStringLiteral("biomeList"), biome_values);
-        result.insert(QStringLiteral("actorBlackMode"), filter.actor_black_mode_);
-        result.insert(QStringLiteral("actorList"), actors);
-        result.insert(QStringLiteral("layerEnabled"), filter.enable_layer_);
-        result.insert(QStringLiteral("layer"), filter.layer);
-        return result;
-    }
-
-    std::unordered_set<std::string> stringSet(const QVariant& value) {
-        std::unordered_set<std::string> result;
-        for (const auto& item : value.toList()) {
-            const QString text = item.toString().trimmed();
-            if (!text.isEmpty()) result.insert(text.toStdString());
-        }
-        return result;
-    }
-
-    std::unordered_set<int> biomeSet(const QVariant& value) {
-        std::unordered_set<int> result;
-        for (const auto& item : value.toList()) {
-            bool valid = false;
-            const int biome = item.toInt(&valid);
-            if (valid) result.insert(biome);
-        }
-        return result;
-    }
 }  // namespace
 
 MapController::MapController(MapViewState& map_view_state, AppContext& context, QObject* parent)
@@ -121,6 +78,14 @@ MapController::~MapController() { waitForOperation(); }
 
 int MapController::dimension() const { return map_view_state_.dim(); }
 
+void MapController::setObliqueView(bool enabled) {
+    if (enabled == obliqueView() || operationRunning() || region_import_.active() || region_import_.loading()) return;
+    cancelSelectionDrag();
+    map_view_state_.setObliqueView(enabled);
+    applyZoomLimits();
+    emit stateChanged();
+}
+
 int MapController::layer() const { return static_cast<int>(map_view_state_.options().layer); }
 
 bool MapController::transparentVoid() const { return loader_ && loader_->transparentVoid(); }
@@ -134,6 +99,60 @@ void MapController::setTransparentVoid(bool enabled) {
 }
 
 MapCameraState MapController::cameraState() const { return map_view_state_.cameraState(); }
+
+MapExportEntry MapController::exportEntry(int area, bool outline) const {
+    MapExportEntry entry;
+    const auto camera = map_view_state_.cameraState();
+    entry.content = {dimension(),
+                     static_cast<MapLayer>(layer()),
+                     camera.oblique ? TerrainProjection::Oblique : TerrainProjection::TopDown,
+                     loader_->filter(),
+                     transparentVoid(),
+                     outline};
+    if (area == 0)
+        entry.area =
+            MapExportArea::viewport(camera.center, map_view_state_.viewportSize(), camera.pixelsPerChunk, entry.content.projection);
+    else if (area == 1)
+        entry.area = MapExportArea::selection(map_view_state_.selection().region());
+    return entry;
+}
+
+QSize MapController::screenshotSize(int area, int pixelsPerChunk) const {
+    if (!loader_ || area < 0 || area > 2 || (area == 1 && rectangularSelection().isEmpty())) return {};
+    MapExportJob plan;
+    plan.output.pixelsPerChunk = pixelsPerChunk;
+    return plan.imageSize(*loader_, exportEntry(area, false));
+}
+
+bool MapController::startPngExport(int area, const MapOutputConfig& output, bool outline, ExportJob job) {
+    if (output.tiled()) return false;
+    if (!job || !loader_ || area < 0 || area > 2 || operationRunning() || region_import_.active() || region_import_.loading()) return false;
+    if (area == 1 && rectangularSelection().isEmpty()) return false;
+    MapExportJob plan;
+    plan.style = settings().renderStyle;
+    plan.execution = {settings().threadCount, settings().gpuTileSnapshotCacheSizeMB};
+    plan.output = output;
+    plan.maps.push_back(exportEntry(area, outline));
+    std::vector<MapExportRequest> requests;
+    if (!plan.prepare(*loader_, requests).isEmpty()) return false;
+    const auto& chunks = requests.front().sourceChunks;
+    export_progress_ = std::make_shared<MapExportProgress>();
+    const bool started = startRegionOperation(
+        tr("Exporting PNG…"),
+        [job = std::move(job), plan = std::move(plan), progress = export_progress_](AsyncLevelLoader& loader, const QRegion&, int) {
+            const QString error = job(loader, plan, *progress);
+            return SelectionOperationResult::status(error.isEmpty(), error);
+        },
+        chunks, dimension(), QStringLiteral("map_png"));
+    if (!started) export_progress_.reset();
+    return started;
+}
+
+double MapController::mapExportProgress() const { return export_progress_ ? export_progress_->percent.load() : 0.0; }
+
+void MapController::cancelMapExport() {
+    if (export_progress_) export_progress_->canceled = true;
+}
 
 bool MapController::hasSelection() const { return !map_view_state_.selection().isEmpty(); }
 
@@ -163,6 +182,11 @@ QVector<QRect> MapController::selectionRects() const {
     return result;
 }
 
+QRect MapController::rectangularSelection() const {
+    const auto& region = map_view_state_.selection().region();
+    return region.rectCount() == 1 ? region.boundingRect() : QRect{};
+}
+
 QRect MapController::selectionDragRect() const {
     return map_view_state_.selection().isDragging() ? map_view_state_.selection().dragRect() : QRect();
 }
@@ -173,7 +197,11 @@ bool MapController::selectionContainsChunkAt(const QPointF& view_position) const
     return map_view_state_.selection().region().contains(QPoint(chunk.x, chunk.z));
 }
 
-QVariantMap MapController::blockCoordinatesAt(const QPointF& view_position) const {
+QVariantMap MapController::blockCoordinatesAt(const QPointF& view_position) const { return blockAt(view_position, false); }
+
+QVariantMap MapController::blockInfoAt(const QPointF& view_position) const { return blockAt(view_position, true); }
+
+QVariantMap MapController::blockAt(const QPointF& view_position, bool includeDetails) const {
     QVariantMap result;
     const QPoint block = map_view_state_.blockPosAt(view_position, map_view_state_.viewportSize());
     const int dimension = map_view_state_.dim();
@@ -184,24 +212,19 @@ QVariantMap MapController::blockCoordinatesAt(const QPointF& view_position) cons
     result.insert(QStringLiteral("chunkX"), chunk_x);
     result.insert(QStringLiteral("chunkZ"), chunk_z);
     result.insert(QStringLiteral("dimension"), dimension);
-    return result;
-}
-
-QVariantMap MapController::blockInfoAt(const QPointF& view_position) const {
-    QVariantMap result = blockCoordinatesAt(view_position);
     if (!loader_ || !loader_->isOpen()) return result;
 
-    const int block_x = result.value(QStringLiteral("blockX")).toInt();
-    const int block_z = result.value(QStringLiteral("blockZ")).toInt();
-    const int dimension = result.value(QStringLiteral("dimension")).toInt();
-    const bl::block_pos pos(block_x, 0, block_z);
-    const std::string block_name = loader_->getBlockName(pos, dimension);
+    const bl::block_pos pos(block.x(), 0, block.y());
     const auto tips = loader_->getBlockTips(pos, dimension);
+    if (tips.height > -128) result.insert(QStringLiteral("blockY"), tips.height);
+    if (!includeDetails) return result;
+
+    const std::string block_name = loader_->getBlockName(pos, dimension);
     result.insert(QStringLiteral("blockName"), QString::fromStdString(block_name));
     result.insert(QStringLiteral("biomeName"), QString::fromStdString(bl::get_biome_name(tips.biome)));
     result.insert(QStringLiteral("biomeId"), static_cast<int>(tips.biome));
     result.insert(QStringLiteral("altitude"), tips.height);
-    result.insert(QStringLiteral("tpCommand"), QStringLiteral("tp @s %1 ~ %2").arg(QString::number(block_x), QString::number(block_z)));
+    result.insert(QStringLiteral("tpCommand"), QStringLiteral("tp @s %1 ~ %2").arg(block.x()).arg(block.y()));
     return result;
 }
 
@@ -229,8 +252,7 @@ QVariantList MapController::customDimensionOptions() const {
     QVariantList result;
     if (!loader_ || !loader_->isOpen()) return result;
 
-    std::vector<std::pair<std::string, int>> dimensions;
-    for (const auto& [name, dimension] : loader_->level().custom_dimension_table()) dimensions.emplace_back(name, dimension);
+    auto dimensions = loader_->customDimensions();
     std::sort(dimensions.begin(), dimensions.end(), [](const auto& lhs, const auto& rhs) {
         return QString::localeAwareCompare(QString::fromStdString(lhs.first), QString::fromStdString(rhs.first)) < 0;
     });
@@ -259,7 +281,12 @@ void MapController::setLevelLoader(AsyncLevelLoader* loader) {
             emit deleteOutsideAvailableChanged();
             emit worldStateChanged();
         });
-        connect(loader_, &AsyncLevelLoader::chunksChanged, this, &MapController::mapDataChanged);
+        connect(loader_, &AsyncLevelLoader::terrainInvalidated, this, &MapController::mapDataChanged);
+        // Cached GPU tiles can outlive their CPU region, so rebaking heights may not deliver a new tile.
+        connect(loader_, &AsyncLevelLoader::regionBaked, this, [this](const RegionRenderResult& result) {
+            if (!obliqueView() && result.pos.dim == dimension() && result.region && result.region->valid)
+                emit blockHeightsReady(QRect(result.pos.x, result.pos.z, constant::RW, constant::RW));
+        });
         connect(loader_, &AsyncLevelLoader::dirtyChanged, this, &MapController::modificationStateChanged);
     }
     emit modificationStateChanged();
@@ -289,6 +316,7 @@ void MapController::setViewportSize(const QSize& size) {
 void MapController::setDimension(int dimension) {
     if (dimension != this->dimension()) {
         if (operationRunning()) return;
+        cancelSelectionDrag();
         region_import_.cancel();
     }
     map_view_state_.setDim(dimension);
@@ -341,9 +369,7 @@ bool MapController::centerOnBlockPosition(qreal x, qreal z) {
     const QSize size = map_view_state_.viewportSize();
     if (size.isEmpty() || !std::isfinite(scale) || scale <= 0.0) return false;
 
-    const QPointF viewPosition = map_view_state_.worldToView().map(QPointF(x / 16.0, z / 16.0));
-    const QPointF viewCenter(size.width() / 2.0, size.height() / 2.0);
-    map_view_state_.translate((viewCenter - viewPosition) / scale);
+    map_view_state_.translate(map_view_state_.centerWorldPos() - QPointF(x / 16.0, z / 16.0));
     return true;
 }
 
@@ -399,7 +425,7 @@ void MapController::setSelectionMode(int mode) {
 void MapController::clearSelection() { map_view_state_.clearSelection(); }
 
 void MapController::beginSelectionDragAt(const QPointF& view_position) {
-    if (region_import_.active() || region_import_.loading() || operationRunning()) return;
+    if (obliqueView() || region_import_.active() || region_import_.loading() || operationRunning()) return;
     map_view_state_.beginSelectionDrag(map_view_state_.chunkPosAt(view_position, map_view_state_.viewportSize()));
 }
 
@@ -569,14 +595,7 @@ bool MapController::confirmImport() {
         tr("Importing chunks…"),
         [source, offset](AsyncLevelLoader& loader, const QRegion&, int dimension) {
             try {
-                // Always relocate a copy. Canceled placement and retries preserve the
-                // source coordinates, entity IDs and NBT exactly as loaded.
-                ExportedRegion imported = *source;
-                for (auto& chunk : imported.chunks()) {
-                    const auto pos = chunk.pos();
-                    chunk.move_to(bl::chunk_pos(pos.x + offset.x(), pos.z + offset.y(), dimension), &loader.level());
-                }
-                const auto edit = ChunkOperator::importRegion(imported, loader);
+                const auto edit = ChunkOperator::importRegion(*source, loader, offset, dimension);
                 auto result = SelectionOperationResult::fromEdit(
                     edit, edit ? QString() : MapController::tr("Some imported chunks could not be written."));
                 result.imported = true;
@@ -608,23 +627,13 @@ QVariantList MapController::biomeOptions() const {
 }
 
 QVariantMap MapController::mapFilterOptions() const {
-    return loader_ ? ::mapFilterOptions(loader_->filter()) : ::mapFilterOptions(MapFilter{});
+    return loader_ ? filter_options::toMap(loader_->filter()) : filter_options::toMap(MapFilter{});
 }
-
-QVariantMap MapController::defaultMapFilterOptions() const { return ::mapFilterOptions(MapFilter{}); }
 
 bool MapController::applyMapFilterOptions(const QVariantMap& options) {
     if (!loader_ || !loader_->isOpen()) return false;
 
-    MapFilter filter;
-    filter.block_black_mode_ = options.value(QStringLiteral("blockBlackMode"), true).toBool();
-    filter.blocks_list_ = stringSet(options.value(QStringLiteral("blockList")));
-    filter.biome_black_mode_ = options.value(QStringLiteral("biomeBlackMode"), true).toBool();
-    filter.biomes_list_ = biomeSet(options.value(QStringLiteral("biomeList")));
-    filter.actor_black_mode_ = options.value(QStringLiteral("actorBlackMode"), true).toBool();
-    filter.actors_list_ = stringSet(options.value(QStringLiteral("actorList")));
-    filter.enable_layer_ = options.value(QStringLiteral("layerEnabled"), false).toBool();
-    filter.layer = std::clamp(options.value(QStringLiteral("layer"), 64).toInt(), -64, 320);
+    auto filter = filter_options::fromMap(options);
     filter.cave_mode_ = layer() == MapRenderOptions::Cave;
 
     loader_->setFilter(filter);
@@ -670,7 +679,9 @@ void MapController::finishSelectionOperation() {
     operation_region_ = {};
     operation_name_.clear();
     operation_text_.clear();
+    const auto progress = std::exchange(export_progress_, {});
     emit operationChanged();
+    if (progress && progress->canceled) return;
     if (!result.success) {
         emit operationFailed(result.error.isEmpty() ? QStringLiteral("The map operation failed.") : result.error);
         return;
@@ -693,6 +704,7 @@ void MapController::finishSelectionOperation() {
 }
 
 QFuture<void> MapController::prepareClose() {
+    cancelMapExport();
     setEditingBlocked(true);
     setLevelLoader(nullptr);
     disconnect(&operation_watcher_, nullptr, this, nullptr);
@@ -700,6 +712,7 @@ QFuture<void> MapController::prepareClose() {
 }
 
 void MapController::waitForOperation() {
+    cancelMapExport();
     region_import_.cancel();
     region_import_.waitForLoad();
     if (operation_watcher_.isRunning()) operation_watcher_.waitForFinished();

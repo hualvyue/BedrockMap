@@ -12,6 +12,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
+#include <algorithm>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "bedrock_key.h"
 #include "controller/regionimportcontroller.h"
 #include "model/mapviewstate.h"
+#include "render/mapexportrequest.h"
 
 class AsyncLevelLoader;
 struct ChunkEditResult;
@@ -30,6 +32,7 @@ class AppContext;
 /// use it as the map's command and state interface.
 class MapController final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool obliqueView READ obliqueView WRITE setObliqueView NOTIFY stateChanged)
     Q_PROPERTY(int dimension READ dimension NOTIFY dimensionChanged)
     Q_PROPERTY(int layer READ layer NOTIFY stateChanged)
     Q_PROPERTY(bool transparentVoid READ transparentVoid WRITE setTransparentVoid NOTIFY transparentVoidChanged)
@@ -54,11 +57,22 @@ class MapController final : public QObject {
 
     [[nodiscard]] const setting::Settings& settings() const { return map_view_state_.settings(); }
     [[nodiscard]] int dimension() const;
+    [[nodiscard]] bool obliqueView() const { return map_view_state_.obliqueView(); }
+    void setObliqueView(bool enabled);
     /// MapRenderOptions::LayerType the map is showing (0 = terrain, 1 = biomes, 2 = caves).
     [[nodiscard]] int layer() const;
     [[nodiscard]] bool transparentVoid() const;
     [[nodiscard]] QVariantMap overlays() const;
     [[nodiscard]] MapCameraState cameraState() const;
+    [[nodiscard]] Q_INVOKABLE QSize screenshotSize(int area, int pixelsPerChunk) const;
+    using ExportJob = std::function<QString(AsyncLevelLoader&, const MapExportJob&, MapExportProgress&)>;
+    bool startPngExport(int area, const MapOutputConfig& output, bool outline, ExportJob job);
+    Q_PROPERTY(int maxPngWidth READ maxPngWidth CONSTANT)
+    [[nodiscard]] int maxPngWidth() const { return MapOutputConfig::maxPngWidth; }
+    Q_INVOKABLE void cancelMapExport();
+    Q_INVOKABLE double mapExportProgress() const;
+    Q_PROPERTY(bool exportingMap READ exportingMap NOTIFY operationChanged)
+    bool exportingMap() const { return bool(export_progress_); }
     [[nodiscard]] bool hasSelection() const;
     [[nodiscard]] int selectionMode() const;
     [[nodiscard]] int selectionChunkCount() const;
@@ -69,6 +83,7 @@ class MapController final : public QObject {
     [[nodiscard]] bool selectionDragging() const;
     [[nodiscard]] QVector<QRect> selectionRects() const;
     [[nodiscard]] QRect selectionDragRect() const;
+    [[nodiscard]] QRect rectangularSelection() const;
     [[nodiscard]] bool operationRunning() const { return !operation_name_.isEmpty(); }
     [[nodiscard]] QString operationText() const { return operation_text_; }
     [[nodiscard]] Q_INVOKABLE bool selectionContainsChunkAt(const QPointF& view_position) const;
@@ -112,7 +127,6 @@ class MapController final : public QObject {
     [[nodiscard]] Q_INVOKABLE QVariantList biomeOptions() const;
     [[nodiscard]] Q_INVOKABLE QVariantList customDimensionOptions() const;
     [[nodiscard]] Q_INVOKABLE QVariantMap mapFilterOptions() const;
-    [[nodiscard]] Q_INVOKABLE QVariantMap defaultMapFilterOptions() const;
     Q_INVOKABLE bool applyMapFilterOptions(const QVariantMap& options);
     QFuture<void> prepareClose();
     void waitForOperation();
@@ -134,10 +148,12 @@ class MapController final : public QObject {
     void operationFinished();
     void operationFailed(const QString& message);
     void mapDataChanged(const QRegion& region, int dimension);
+    void blockHeightsReady(const QRect& chunks);
     void mapFilterChanged();
     void worldStateChanged();
 
    private:
+    [[nodiscard]] QVariantMap blockAt(const QPointF& view_position, bool includeDetails) const;
     /// Re-apply the configured zoom limits for the current loader state.
     void applyZoomLimits();
     void centerOnInitialMapPosition();
@@ -170,6 +186,8 @@ class MapController final : public QObject {
     QString operation_text_;
     QRegion operation_region_;
     QString operation_name_;
+    MapExportEntry exportEntry(int area, bool outline) const;
+    std::shared_ptr<MapExportProgress> export_progress_;
     int operation_dimension_{0};
     bool editing_blocked_{false};
     bool initial_position_applied_{false};

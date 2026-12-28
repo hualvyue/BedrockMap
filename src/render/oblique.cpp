@@ -1,13 +1,14 @@
 #include "render/oblique.h"
 
+#include <QVector3D>
 #include <algorithm>
 #include <cmath>
 
-#include "base/config.h"
 #include "color.h"
 #include "loader/mapfilter.h"
-#include "model/mapviewstate.h"
 #include "palette.h"
+#include "render/mapcontent.h"
+#include "render/renderstyle.h"
 #include "render/terraintiles.h"
 
 namespace {
@@ -22,12 +23,14 @@ namespace {
     struct FilteredChunk {
         bl::chunk& chunk;
         const MapFilter& filter;
+        QRect clip;
         const bool checkBlocks = !filter.isBlockFilterDefault();
         const bool checkBiomes = !filter.biome_black_mode_ || !filter.biomes_list_.empty();
         const int bottom = std::max({oblique::minY, chunk.get_y_range().first, filter.enable_layer_ ? filter.layer : oblique::minY});
         const int top = std::min({oblique::maxY, chunk.get_y_range().second, filter.enable_layer_ ? filter.layer : oblique::maxY});
 
         const bl::palette_entry* at(int x, int y, int z) const {
+            if (!clip.contains(x, z)) return nullptr;
             if (y < bottom || y > top) return nullptr;
             const auto* entry = chunk.get_block_entry(x, y, z);
             if (!entry || entry->is_air || entry->is_unknown) return nullptr;
@@ -56,19 +59,32 @@ namespace {
         return qRgb(rgb.r, rgb.g, rgb.b);
     }
 
-    QRgb shade(QRgb color, float r, float g, float b, float occlusion, float shadow = 0.f) {
-        // Remove warm direct light while retaining the blue sky contribution.
-        r *= 1.f - 1.12f * shadow;
-        g *= 1.f - shadow;
-        b *= 1.f - .76f * shadow;
-        const float light = 1.f - std::min(.58f, occlusion);
-        return qRgb(std::min(255, int(qRed(color) * r * light)), std::min(255, int(qGreen(color) * g * light)),
-                    std::min(255, int(qBlue(color) * b * light)));
+    // Mirror gradeColor in terrain_material.glsl before packing the baked face into RGBA8.
+    QRgb shade(QRgb color, const QVector3D& light, float occlusion, const RenderStyle::Color& tone) {
+        const float gain = (1.f - std::min(.58f, occlusion)) * tone.brightness / 255.f;
+        float r = qRed(color) * light.x() * gain;
+        float g = qGreen(color) * light.y() * gain;
+        float b = qBlue(color) * light.z() * gain;
+        const float luma = .2126f * r + .7152f * g + .0722f * b;
+        const float t = std::min(luma, 1.f);
+        const float contrast = 1.f + 2.f * (tone.contrast - 1.f) * (2.f * t - 1.f) * (1.f - t);
+        const auto grade = [&](float c) { return std::max(0.f, luma + (c - luma) * tone.saturation) * contrast; };
+        r = grade(r);
+        g = grade(g);
+        b = grade(b);
+        constexpr float knee = .85f;
+        const float peak = std::max({r, g, b});
+        float scale = 255.f;
+        if (peak > knee) {
+            const float excess = peak - knee;
+            scale *= (knee + (1.f - knee) * excess / (1.f - knee + excess)) / peak;
+        }
+        return qRgb(qRound(r * scale), qRound(g * scale), qRound(b * scale));
     }
 }  // namespace
 
-float oblique::shadowStrength(const setting::Settings& settings) {
-    return settings.gpuShadowStrength * std::clamp(settings.cpuShadowLevel, 0, 255) * (.75f / 255.f);
+float oblique::shadowStrength(const RenderStyle& style) {
+    return style.shadow.strength * std::clamp(style.shadow.level, 0, 255) * (.75f / 255.f);
 }
 
 void oblique::SunStrip::reset() { rays_.assign(16 * raysPerColumn, Ray{}); }
@@ -103,8 +119,8 @@ oblique::SunStrip::Shadow oblique::SunStrip::sampleAndCast(int x, int y, int z, 
     return result;
 }
 
-void oblique::SunStrip::seed(bl::chunk& chunk, int rz, const MapFilter& filter) {
-    const FilteredChunk voxels{chunk, filter};
+void oblique::SunStrip::seed(bl::chunk& chunk, int rz, const MapFilter& filter, QRect clip) {
+    const FilteredChunk voxels{chunk, filter, clip};
     for (int x = 0; x < 16; ++x) {
         for (int z = 15; z >= 0; --z) {
             for (int y = voxels.top; y >= voxels.bottom; --y) {
@@ -114,6 +130,24 @@ void oblique::SunStrip::seed(bl::chunk& chunk, int rz, const MapFilter& filter) 
             }
         }
     }
+}
+
+oblique::Projection oblique::projection(const MapFilter& filter, bool caves) {
+    if (caves) return {minY, maxY, 16};
+    if (filter.enable_layer_) return {filter.layer, filter.layer, filter.layer + 1};
+    return {minY, maxY, referenceY};
+}
+
+QRectF oblique::Projection::bounds(QRectF blocks) const {
+    const QPointF lo(project(blocks.bottomLeft()).x(), project(blocks.topLeft()).y() - 2.0 * (top + 1 - origin));
+    const QPointF hi(project(blocks.topRight()).x(), project(blocks.bottomRight()).y() + 2.0 * (origin - bottom));
+    return {lo * pixelScale, hi * pixelScale};
+}
+
+QRectF oblique::Projection::sourceBounds(QRectF projected) const {
+    const double low = bottom - origin, high = top + 1 - origin;
+    return {QPointF(inverse(projected.topLeft()).x() + low, inverse(projected.topRight()).y() + low),
+            QPointF(inverse(projected.bottomRight()).x() + high, inverse(projected.bottomLeft()).y() + high)};
 }
 
 QRect oblique::regionWindow(QPointF centerChunks, QSize viewport, double pixelsPerChunk) {
@@ -127,17 +161,31 @@ QRect oblique::regionWindow(QPointF centerChunks, QSize viewport, double pixelsP
 }
 
 void oblique::drawChunk(QImage& image, const ChunkRegion& region, bl::chunk& chunk, int rx, int rz, SunStrip* sun, const MapFilter& filter,
-                        float aoStrength) {
+                        const RenderStyle& style, QRect clip, QImage* surface) {
     if (image.isNull()) {
         image = QImage(width, height, QImage::Format_ARGB32_Premultiplied);
         if (image.isNull()) return;
         image.fill(0);
+        if (surface) {
+            // Each RGB texel stores two 12-bit triangle codes. Zero means no hit.
+            *surface = QImage(width / 2, height, QImage::Format_RGB32);
+            surface->fill(Qt::black);
+        }
     }
     auto* pixels = reinterpret_cast<QRgb*>(image.bits());
-    const FilteredChunk voxels{chunk, filter};
-    const bool caves = region.obliqueLayer == MapRenderOptions::Cave;
-    const bool biomes = region.obliqueLayer == MapRenderOptions::Biome;
-    const float ao = aoStrength * (caves ? .65f : 1.f);
+    auto* faces = surface ? reinterpret_cast<QRgb*>(surface->bits()) : nullptr;
+    const FilteredChunk voxels{chunk, filter, clip};
+    const bool caves = region.obliqueLayer == MapLayer::Cave;
+    const bool biomes = region.obliqueLayer == MapLayer::Biome;
+    const float ao = style.ao.strength * (caves ? .65f : 1.f);
+    // Match daylight() on top faces. Walls receive less sunlight and keep cool sky fill in shadow.
+    const float sunShare = std::max(.5f, shadowStrength(style));
+    const QVector3D sky = QVector3D(.83f, .98f, 1.21f) * (1.f - sunShare);
+    const QVector3D capLight = caves ? QVector3D(1.04f, 1.06f, 1.1f) : QVector3D(1.03f, 1.f, .95f);
+    const QVector3D leftLight = caves ? QVector3D(.91f, .94f, 1.f) : QVector3D(.94f, .86f, .74f);
+    const QVector3D rightLight = caves ? QVector3D(.74f, .8f, .9f) : QVector3D(.54f, .62f, .76f);
+    const QVector3D capSun = (capLight - sky) / sunShare;
+    const QVector3D leftSun = (leftLight - sky * .85f) / sunShare;
     // Keep a shallow cut below the detected floor. Deep solid columns
     // would hide passages behind the foreground edge of the cutaway.
     constexpr int cutDepth = 4;
@@ -201,28 +249,34 @@ void oblique::drawChunk(QImage& image, const ChunkRegion& region, bl::chunk& chu
                 // The four packed triangles are parts of one planar face.
                 // Keep their mean occlusion without exposing the triangulation.
                 const float capAO = sky + .5f * ao * (west + east + north + south);
-                const QRgb cap = caves ? shade(c, 1.04f, 1.06f, 1.1f, capAO) : shade(c, 1.17f, 1.13f, 1.06f, capAO, shadow.cap);
+                const QRgb cap = shade(c, capLight - capSun * shadow.cap, capAO, style.color);
                 const float leftAO = sky + ao * (south + .6f * corner + .7f * leftBase);
                 const float rightAO = sky + ao * (east + .6f * corner + .7f * rightBase);
-                const QRgb left = caves ? shade(c, .91f, .94f, 1.f, leftAO) : shade(c, 1.02f, .94f, .83f, leftAO, shadow.left);
-                const QRgb right = caves ? shade(c, .74f, .8f, .9f, rightAO) : shade(c, .61f, .69f, .84f, rightAO);
-                const auto put = [p](int i, QRgb value) {
-                    if (!p[i]) p[i] = value;
+                const QRgb left = shade(c, leftLight - leftSun * shadow.left, leftAO, style.color);
+                const QRgb right = shade(c, rightLight, rightAO, style.color);
+                const auto put = [&](int i, QRgb value, Face face) {
+                    if (p[i]) return;
+                    p[i] = value;
+                    if (faces) {
+                        const int index = v * width + u + i;
+                        const unsigned code = (unsigned(face) << 9) | unsigned(y - minY);
+                        faces[index / 2] |= code << ((index & 1) ? 0 : 12);
+                    }
                 };
                 for (int row : {0, width}) {
-                    put(row - 1, cap);
-                    put(row, cap);
-                    put(row + width - 2, left);
-                    put(row + width + 1, right);
-                    put(row + 2 * width - 1, left);
-                    put(row + 2 * width, right);
+                    put(row - 1, cap, Face::Top);
+                    put(row, cap, Face::Top);
+                    put(row + width - 2, left, Face::South);
+                    put(row + width + 1, right, Face::East);
+                    put(row + 2 * width - 1, left, Face::South);
+                    put(row + 2 * width, right, Face::East);
                 }
             }
         }
     }
 }
 
-void oblique::crop(QImage& image, int originY) {
+void oblique::crop(QImage& image, int originY, QImage* surface) {
     if (image.isNull()) return;
     const auto empty = [&image](int y) {
         const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
@@ -235,4 +289,33 @@ void oblique::crop(QImage& image, int originY) {
     first -= first % 2;
     image = image.copy(0, first, width, last - first + 1);
     image.setOffset(QPoint(-2 * side, first - 2 * (maxY + 1 - originY)));
+    if (surface && !surface->isNull()) {
+        *surface = surface->copy(0, first, width / 2, image.height());
+        surface->setOffset({0, first});
+    }
+}
+
+std::optional<oblique::Hit> oblique::pick(const QImage& surface, QPointF point) {
+    const double u = point.x() * .5;
+    const int i = int(std::floor(u)), j = int(std::floor(point.y()));
+    if (!surface.valid(i, j)) return {};
+    // Match the shader's diagonal and choose a point strictly inside that triangle.
+    const double fy = point.y() - j;
+    const bool right = u - i >= (((i + j) & 1) ? 1.0 - fy : fy);
+    const unsigned code = (surface.pixel(i, j) >> (right ? 0 : 12)) & 0xfff;
+    if (!code) return {};
+    const auto face = Face(code >> 9);
+    const int y = int(code & 511) + minY;
+    const double difference = i + (right ? .75 : .25) - side;
+    const double sum = j + .5 + surface.offset().y() + 2 * (y - maxY);
+    // Intersect the ray with the cap, then slide back to the visible wall.
+    double x = (sum + difference) * .5, z = (sum - difference) * .5;
+    if (face == Face::South) {
+        x -= z - std::floor(z);
+        z -= 1;
+    } else if (face == Face::East) {
+        z -= x - std::floor(x);
+        x -= 1;
+    }
+    return Hit{int(std::floor(x)), y, int(std::floor(z)), face};
 }

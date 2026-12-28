@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "loader/globaldataservice.h"
 #include "model/nbttreemodel.h"
 
 namespace bl::nbt {
@@ -38,7 +39,6 @@ struct NbtItemPresentation {
 };
 
 using NbtItemPresenter = std::function<NbtItemPresentation(const bl::nbt::compound_tag*, int index, const QString& rawKey)>;
-using NbtKeyResolver = std::function<QString(bl::nbt::compound_tag*, int index, const QString& existingKey)>;
 using NbtImportedRootInitializer = std::function<QString(bl::nbt::compound_tag*, const QString& fileName)>;
 
 struct NbtStoragePolicy {
@@ -58,22 +58,6 @@ struct NbtDocumentRecord {
     quint64 revision{0};
     bool modified{false};
     bool persisted{true};
-};
-
-struct NbtLevelDbPlan {
-    static NbtLevelDbPlan prepare(const std::vector<NbtDocumentRecord>& items, const QStringList& originalKeys,
-                                  const NbtKeyResolver& resolveKey, bool dirty);
-
-    struct Record {
-        quint64 id;
-        quint64 revision;
-        QString key;
-    };
-
-    std::unordered_map<std::string, std::string> changes;
-    std::vector<Record> records;
-    bool prepared{false};
-    QString error;
 };
 
 /// Owns one editable NBT document. A document can contain several root
@@ -151,6 +135,7 @@ class NbtDocumentController : public QObject {
     Q_INVOKABLE bool exportFile(const QUrl& url);
     Q_INVOKABLE bool exportItems(const QList<int>& indices, const QUrl& url);
     Q_INVOKABLE void createNew();
+    bool locateRecord(const std::function<bool(const NbtDocumentRecord&)>& matches);
     Q_INVOKABLE void selectItem(int index);
     Q_INVOKABLE int addItem();
     Q_INVOKABLE bool removeItem(int index);
@@ -164,6 +149,7 @@ class NbtDocumentController : public QObject {
     void documentOpenChanged();
     void itemsChanged();
     void currentIndexChanged();
+    void recordLocated();
     void filePathChanged();
     void documentTitleChanged();
     void modeChanged();

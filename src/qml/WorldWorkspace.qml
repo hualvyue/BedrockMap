@@ -149,17 +149,14 @@ Item {
             session.titleBarNavigationIndex = entry.navigationIndex
     }
 
-    readonly property var workspaceShortcutEntries: canvas.browseOnly ? ShortcutRegistry.map.filter(entry
-                                                                                                    => entry.command.startsWith(
-                                                                                                           "dimension")
-                                                                                                       || entry.command
-                                                                                                       === "layerTerrain"
-                                                                                                       || entry.command
-                                                                                                       === "layerBiome"
-                                                                                                       || entry.command
-                                                                                                       === "toggleFilters") :
-                                                                        ShortcutRegistry.map.concat(
-                                                                            ShortcutRegistry.chunk)
+    readonly property var workspaceShortcutEntries: {
+        const entries = ShortcutRegistry.map.concat(ShortcutRegistry.chunk)
+        if (!canvas.browseOnly)
+        return entries
+        return entries.filter(entry => entry.command.startsWith("dimension") || ["layerTerrain", "layerBiome", "toggleFilters",
+                                                                                 "toggleGrid", "toggleCoordinates",
+                                                                                 "screenshot"].includes(entry.command))
+    }
 
     // Shortcut definitions are shared, while their actions remain owned by the
     // workspace that has access to the current map controller and canvas.
@@ -244,7 +241,7 @@ Item {
             canvas.openBiomePicker()
             return
         case "screenshot":
-            canvas.openScreenshotDialog()
+            screenshotPanel.open()
             return
         case "openVoxel":
             toggleVoxelView()
@@ -341,18 +338,53 @@ Item {
     function acceptZCoordinateInput() {
         submitCoordinates()
     }
-    function openChunkEditorNow(chunkX, chunkZ, dimension) {
+    function openOverlay(hit) {
+        if (hit.kind === "entity" || hit.kind === "hsa") {
+            openChunkEditor(hit.chunkX, hit.chunkZ, hit.dimension, hit)
+            return
+        }
+        const data = session.globalData
+        let index
+        let missing
+        switch (hit.kind) {
+        case "player":
+            index = data.locatePlayer(hit.recordKey)
+            missing = qsTr("Player record no longer exists.")
+            break
+        case "village":
+            index = data.locateVillage(hit.recordKey)
+            missing = qsTr("Village record no longer exists.")
+            break
+        case "portal":
+            index = data.locatePortal(hit.recordKey)
+            missing = qsTr("Portal record no longer exists.")
+            break
+        default:
+            return
+        }
+        if (index < 0) {
+            App.notifications.warning(missing)
+            return
+        }
+        if (childPages.isChildOpen)
+            childPages.pop()
+        section = index + 1
+    }
+    function openChunkEditorNow(chunkX, chunkZ, dimension, hit) {
         if (!session || !session.chunkEditor)
             return
-        session.chunkEditor.openChunk(chunkX, chunkZ, dimension)
+        session.chunkEditor.openChunk(chunkX, chunkZ, dimension, hit && hit.kind === "entity" ? hit.recordKey : "")
+        if (hit)
+            chunkEditorPanel.showOverlay(hit.kind)
         canvas.selectionToolActive = false
         childPages.open("chunk-editor")
     }
-    function openChunkEditor(chunkX, chunkZ, dimension) {
+    function openChunkEditor(chunkX, chunkZ, dimension, hit) {
         if (!session || !session.chunkEditor)
             return
         if (session.chunkEditor.dirty) {
             pendingChunkOpen = {
+                "hit": hit,
                 "chunkX": chunkX,
                 "chunkZ": chunkZ,
                 "dimension": dimension
@@ -360,7 +392,7 @@ Item {
             chunkSwitchDialog.open()
             return
         }
-        openChunkEditorNow(chunkX, chunkZ, dimension)
+        openChunkEditorNow(chunkX, chunkZ, dimension, hit)
     }
     function applyPendingChunkOpen() {
         if (!pendingChunkOpen || !session || !session.chunkEditor)
@@ -372,7 +404,7 @@ Item {
         const target = pendingChunkOpen
         pendingChunkOpen = null
         chunkSwitchDialog.close()
-        openChunkEditorNow(target.chunkX, target.chunkZ, target.dimension)
+        openChunkEditorNow(target.chunkX, target.chunkZ, target.dimension, target.hit)
     }
     function discardPendingChunkOpen() {
         if (!pendingChunkOpen)
@@ -380,7 +412,7 @@ Item {
         const target = pendingChunkOpen
         pendingChunkOpen = null
         chunkSwitchDialog.close()
-        openChunkEditorNow(target.chunkX, target.chunkZ, target.dimension)
+        openChunkEditorNow(target.chunkX, target.chunkZ, target.dimension, target.hit)
     }
     function cancelPendingChunkOpen() {
         pendingChunkOpen = null
@@ -451,7 +483,7 @@ Item {
         immersiveMode = false
         restoreSection()
         const route = session ? session.workspaceRoute : "root"
-        childPages.reset(childPages.routeDefinition(route) ? route : "root")
+        childPages.reset(childPages.routeDefinition(route) ? route : "root");
         // onSectionChanged closes the panels only when leaving the map section.
         layerPanelOpen = false
         mapFilterPanelOpen = false
@@ -511,6 +543,8 @@ Item {
                 showCoordinates: !!(workspace.overlays.Coords && workspace.overlays.Coords.enabled)
                 showEntities: !!(workspace.overlays.Actors && workspace.overlays.Actors.enabled)
                 showSlimeChunks: !!(workspace.overlays.SlimeChunk && workspace.overlays.SlimeChunk.enabled)
+                showPortals: !!(workspace.overlays.Portal && workspace.overlays.Portal.enabled)
+                showPlayers: !!(workspace.overlays.Player && workspace.overlays.Player.enabled)
                 showVillages: !!(workspace.overlays.Village && workspace.overlays.Village.enabled)
                 showHsa: !!(workspace.overlays.HSA && workspace.overlays.HSA.enabled)
                 showDimensionBorder: !!(workspace.overlays.DimensionBorder
@@ -518,6 +552,7 @@ Item {
                 showTerrainOutline: !!(workspace.overlays.TerrainOutline && workspace.overlays.TerrainOutline.enabled)
                 showRenderDebug: workspace.debugVisible && App.runtimeSettings.showMapDebugButton &&
                                  !workspace.immersiveMode
+                onOverlayRequested: hit => workspace.openOverlay(hit)
                 onChunkEditorRequested: (chunkX, chunkZ, dimension) => workspace.openChunkEditor(chunkX, chunkZ,
                                                                                                  dimension)
                 onVoxelViewRequested: function (chunkX, chunkZ, dimension) {
@@ -796,6 +831,27 @@ Item {
                     }
 
                     AppIconButton {
+                        enabled: !workspace.importPending && !canvas.inputBlocked &&
+                                 !workspace.mapController.selectionDragging
+                        iconName: "orthogonal"
+                        label: canvas.browseOnly ? qsTr("Switch to top-down view") : qsTr("Switch to oblique view")
+                        selected: canvas.browseOnly
+                        onClicked: {
+                            workspace.mapController.obliqueView = !canvas.browseOnly
+                            if (workspace.mapController.obliqueView && workspace.mapController.selectionRectCount > 1)
+                            App.notifications.info(qsTr(
+                                                       "Non-rectangular selection hidden. Switch back to top-down view to see it."))
+                        }
+                    }
+
+                    AppIconButton {
+                        enabled: !canvas.importActive && !canvas.inputBlocked
+                        iconName: "camera"
+                        label: qsTranslate("MapScreenshotDialog", "Screenshot")
+                        onClicked: screenshotPanel.open()
+                    }
+
+                    AppIconButton {
                         visible: Theme.touch && !canvas.browseOnly
                         enabled: !canvas.importActive && !canvas.inputBlocked
                         iconName: "selection"
@@ -836,6 +892,12 @@ Item {
         z: 40
         active: !!workspace.session && workspace.session.saving
         text: qsTr("Saving world…")
+    }
+
+    MapScreenshotDialog {
+        id: screenshotPanel
+        controller: workspace.mapController
+        onExportRequested: (area, pixelsPerChunk, transparent) => canvas.choosePng(area, pixelsPerChunk, transparent)
     }
 
     AppDialog {

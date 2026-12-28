@@ -87,10 +87,13 @@ class TopDownRenderer {
     void reset() { array_gpu_.resetPointers(); }
 
    private:
-    bool createTerrainTextures(QRhi* rhi, QSGNode* root, int layers, TerrainArrayMaterial::Lighting lighting);
+    bool createTerrainTextures(QRhi* rhi, QSGNode* root, int layers, TerrainLighting lighting);
     ArrayGpuResources array_gpu_;
     ArrayTilePool array_tile_pool_;
     quint64 applied_render_reset_generation_{};
     int allocation_limit_{};
+#ifdef Q_OS_ANDROID
+    int previousLevel_{-1};
+#endif
     bool allocation_failed_{};
 };
