@@ -324,6 +324,21 @@ jobs:
       - name: Apply third-party dimension feature (idempotent)
         run: |
           cat > /tmp/dimension-feature.patch <<'PATCH'
+          diff --git a/bedrock-level b/bedrock-level
+          deleted file mode 160000
+          index 63f8898..0000000
+          --- a/bedrock-level
+          +++ /dev/null
+          @@ -1 +0,0 @@
+          -Subproject commit 63f8898548d6304e07653a108219723e4b822745
+          diff --git a/bedrock-level b/bedrock-level
+          new file mode 120000
+          index 0000000..c0a2277
+          --- /dev/null
+          +++ b/bedrock-level
+          @@ -0,0 +1 @@
+          +/tmp/bl-src
+          \ No newline at end of file
           diff --git a/src/base/binaryclipboard.cpp b/src/base/binaryclipboard.cpp
           index 9ec9c1a..ddc754f 100644
           --- a/src/base/binaryclipboard.cpp
@@ -742,10 +757,18 @@ jobs:
           +
           +#endif  // BEDROCKMAP_DIMENSIONBUNDLE_H
           diff --git a/src/include/controller/mapcontroller.h b/src/include/controller/mapcontroller.h
-          index 7163a39..9cb44a8 100644
+          index 7163a39..71cffbd 100644
           --- a/src/include/controller/mapcontroller.h
           +++ b/src/include/controller/mapcontroller.h
-          @@ -109,6 +109,15 @@ class MapController final : public QObject {
+          @@ -16,6 +16,7 @@
+           #include <utility>
+           #include <vector>
+           
+          +#include "base/binaryclipboard.h"
+           #include "bedrock_key.h"
+           #include "controller/regionimportcontroller.h"
+           #include "model/mapviewstate.h"
+          @@ -109,6 +110,15 @@ class MapController final : public QObject {
                Q_INVOKABLE bool setSelectionBiomeAsync(int biome);
                Q_INVOKABLE bool copySelectionAsync();
                Q_INVOKABLE bool exportSelectionAsync(const QUrl& destination);
@@ -761,7 +784,7 @@ jobs:
                [[nodiscard]] Q_INVOKABLE QVariantList biomeOptions() const;
                [[nodiscard]] Q_INVOKABLE QVariantList customDimensionOptions() const;
                [[nodiscard]] Q_INVOKABLE QVariantMap mapFilterOptions() const;
-          @@ -133,6 +142,7 @@ class MapController final : public QObject {
+          @@ -133,6 +143,7 @@ class MapController final : public QObject {
                void operationChanged();
                void operationFinished();
                void operationFailed(const QString& message);
@@ -769,7 +792,7 @@ jobs:
                void mapDataChanged(const QRegion& region, int dimension);
                void mapFilterChanged();
                void worldStateChanged();
-          @@ -149,16 +159,25 @@ class MapController final : public QObject {
+          @@ -149,16 +160,25 @@ class MapController final : public QObject {
                    QByteArray clipboard;
                    bool imported{false};
                    std::size_t affectedRegions{};
@@ -842,7 +865,7 @@ jobs:
           +#endif  // BEDROCKMAP_DIMENSIONPACK_H
           diff --git a/src/loader/dimensionpack.cpp b/src/loader/dimensionpack.cpp
           new file mode 100644
-          index 0000000..40b098e
+          index 0000000..fbe3313
           --- /dev/null
           +++ b/src/loader/dimensionpack.cpp
           @@ -0,0 +1,217 @@
@@ -916,7 +939,7 @@ jobs:
           +        std::string value;
           +        const auto status = level.db()->Get(leveldb::ReadOptions(), bl::bedrock_level::CUSTOM_DIM_TABLE_KEY, &value);
           +        if (!status.ok()) return result;
-          +        const auto parsed = bl::nbt::parse_one(std::span<const bl::byte_t>(value.data(), value.size()));
+          +        const auto parsed = bl::nbt::parse_one(std::span<const byte_t>(value.data(), value.size()));
           +        if (!parsed || parsed.consumed_length != value.size()) {
           +            delete parsed.root;
           +            return result;
@@ -1180,10 +1203,10 @@ jobs:
            
           diff --git a/src/qml/ThirdPartyDimensionDialog.qml b/src/qml/ThirdPartyDimensionDialog.qml
           new file mode 100644
-          index 0000000..d43995a
+          index 0000000..6a6bc06
           --- /dev/null
           +++ b/src/qml/ThirdPartyDimensionDialog.qml
-          @@ -0,0 +1,268 @@
+          @@ -0,0 +1,273 @@
           +pragma ComponentBehavior: Bound
           +
           +import BedrockMap 1.0
@@ -1204,6 +1227,11 @@ jobs:
           +    title: qsTr("Add third-party dimension")
           +    preferredWidth: Theme.ui(460)
           +    preferredHeight: Theme.ui(540)
+          +
+          +    component SectionLabel: Text {
+          +        color: Theme.muted
+          +        font.pixelSize: Theme.fontSmall
+          +    }
           +
           +    function refreshClipboardInfo() {
           +        clipboardInfo = root.controller ? root.controller.clipboardDimensionInfo() : ({})
