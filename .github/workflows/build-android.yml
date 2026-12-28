@@ -321,6 +321,1175 @@ jobs:
           git --no-pager diff --stat 2>/dev/null || echo '(not a git checkout, skipped diff)'
           git --no-pager diff --stat 2>/dev/null || echo '(not a git checkout, skipped diff)'
 
+      - name: Apply third-party dimension feature (idempotent)
+        run: |
+          cat > /tmp/dimension-feature.patch <<'PATCH'
+          diff --git a/src/base/binaryclipboard.cpp b/src/base/binaryclipboard.cpp
+          index 9ec9c1a..ddc754f 100644
+          --- a/src/base/binaryclipboard.cpp
+          +++ b/src/base/binaryclipboard.cpp
+          @@ -17,6 +17,8 @@ namespace {
+                           return QStringLiteral("mcstructure");
+                       case BinaryClipboard::PayloadKind::NbtTag:
+                           return QStringLiteral("nbt");
+          +            case BinaryClipboard::PayloadKind::DimensionBundle:
+          +                return QStringLiteral("dimension");
+                   }
+                   return {};
+               }
+          @@ -29,6 +31,8 @@ namespace {
+                           return clipboard_data::readMcstructure(mime_data);
+                       case BinaryClipboard::PayloadKind::NbtTag:
+                           return clipboard_data::readNbtTag(mime_data);
+          +            case BinaryClipboard::PayloadKind::DimensionBundle:
+          +                return clipboard_data::readDimensionBundle(mime_data);
+                   }
+                   return {};
+               }
+          @@ -50,6 +54,9 @@ namespace {
+                           case PayloadKind::NbtTag:
+                               clipboard_data::writeNbtTag(*mime_data, data);
+                               break;
+          +                case PayloadKind::DimensionBundle:
+          +                    clipboard_data::writeDimensionBundle(*mime_data, data);
+          +                    break;
+                       }
+                       clipboard->setMimeData(mime_data.release(), QClipboard::Clipboard);
+                       return true;
+          diff --git a/src/base/dimensionbundle.cpp b/src/base/dimensionbundle.cpp
+          new file mode 100644
+          index 0000000..54b95de
+          --- /dev/null
+          +++ b/src/base/dimensionbundle.cpp
+          @@ -0,0 +1,29 @@
+          +#include "base/dimensionbundle.h"
+          +
+          +#include <QDataStream>
+          +#include <QIODevice>
+          +
+          +QByteArray DimensionBundle::serialize() const {
+          +    QByteArray out;
+          +    QDataStream stream(&out, QIODevice::WriteOnly);
+          +    stream.setByteOrder(QDataStream::LittleEndian);
+          +    stream << kMagic << kVersion << sourceWorldName << sourceDimensionName << sourceDimensionId << displayName << minChunkX
+          +           << minChunkZ << maxChunkX << maxChunkZ << payload;
+          +    return out;
+          +}
+          +
+          +std::optional<DimensionBundle> DimensionBundle::deserialize(const QByteArray& data) {
+          +    if (data.size() < 8) return std::nullopt;
+          +    QDataStream stream(data);
+          +    stream.setByteOrder(QDataStream::LittleEndian);
+          +    quint32 magic = 0;
+          +    quint32 version = 0;
+          +    stream >> magic >> version;
+          +    if (magic != kMagic || version != kVersion) return std::nullopt;
+          +
+          +    DimensionBundle bundle;
+          +    stream >> bundle.sourceWorldName >> bundle.sourceDimensionName >> bundle.sourceDimensionId >> bundle.displayName
+          +           >> bundle.minChunkX >> bundle.minChunkZ >> bundle.maxChunkX >> bundle.maxChunkZ >> bundle.payload;
+          +    if (stream.status() != QDataStream::Ok || bundle.payload.isEmpty()) return std::nullopt;
+          +    return bundle;
+          +}
+          diff --git a/src/controller/mapcontroller.cpp b/src/controller/mapcontroller.cpp
+          index 0ef43fb..b9570a9 100644
+          --- a/src/controller/mapcontroller.cpp
+          +++ b/src/controller/mapcontroller.cpp
+          @@ -8,15 +8,21 @@
+           #include <QStringList>
+           #include <QtConcurrent>
+           #include <algorithm>
+          +#include <climits>
+           #include <cmath>
+           #include <exception>
+          +#include <optional>
+          +#include <utility>
+           
+           #include "base/appcontext.h"
+           #include "base/binaryclipboard.h"
+          +#include "base/dimensionbundle.h"
+           #include "bedrock_key.h"
+           #include "color.h"
+          +#include "io/documentio.h"
+           #include "loader/asynclevelloader.h"
+           #include "loader/chunkoperator.h"
+          +#include "loader/dimensionpack.h"
+           #include "loader/exportedregion.h"
+           #include "loguru/loguru.hpp"
+           #include "magic-enum/magic_enum.hpp"
+          @@ -230,7 +236,7 @@ QVariantList MapController::customDimensionOptions() const {
+               if (!loader_ || !loader_->isOpen()) return result;
+           
+               std::vector<std::pair<std::string, int>> dimensions;
+          -    for (const auto& [name, dimension] : loader_->level().custom_dimension_table()) dimensions.emplace_back(name, dimension);
+          +    for (const auto& [name, dimension] : dimensionpack::readDimensionTable(loader_->level())) dimensions.emplace_back(name, dimension);
+               std::sort(dimensions.begin(), dimensions.end(), [](const auto& lhs, const auto& rhs) {
+                   return QString::localeAwareCompare(QString::fromStdString(lhs.first), QString::fromStdString(rhs.first)) < 0;
+               });
+          @@ -244,6 +250,208 @@ QVariantList MapController::customDimensionOptions() const {
+               return result;
+           }
+           
+          +namespace {
+          +    DimensionBundle makeDimensionBundle(AsyncLevelLoader& loader, int dimension, const QString& displayName,
+          +                                        const ExportedRegion& region) {
+          +        DimensionBundle bundle;
+          +        const auto table = dimensionpack::readDimensionTable(loader.level());
+          +        bundle.sourceWorldName = QFileInfo(QString::fromStdString(loader.level().root_path())).fileName();
+          +        bundle.sourceDimensionName = dimension == 0   ? QStringLiteral("Overworld")
+          +                                     : dimension == 1 ? QStringLiteral("Nether")
+          +                                     : dimension == 2 ? QStringLiteral("The End")
+          +                                                      : QStringLiteral("Dimension %1").arg(dimension);
+          +        for (const auto& [name, id] : table) {
+          +            if (id == dimension) {
+          +                bundle.sourceDimensionName = QString::fromStdString(name);
+          +                break;
+          +            }
+          +        }
+          +        bundle.sourceDimensionId = dimension;
+          +        bundle.displayName = displayName.trimmed().isEmpty() ? bundle.sourceDimensionName : displayName.trimmed();
+          +        int min_x = INT32_MAX;
+          +        int min_z = INT32_MAX;
+          +        int max_x = INT32_MIN;
+          +        int max_z = INT32_MIN;
+          +        for (const auto& chunk : region.chunks()) {
+          +            const auto pos = chunk.pos();
+          +            min_x = std::min(min_x, pos.x);
+          +            min_z = std::min(min_z, pos.z);
+          +            max_x = std::max(max_x, pos.x);
+          +            max_z = std::max(max_z, pos.z);
+          +        }
+          +        bundle.minChunkX = min_x;
+          +        bundle.minChunkZ = min_z;
+          +        bundle.maxChunkX = max_x;
+          +        bundle.maxChunkZ = max_z;
+          +        return bundle;
+          +    }
+          +}  // namespace
+          +
+          +QVariantMap MapController::clipboardDimensionInfo() const {
+          +    const QByteArray data = context_.binaryClipboard().read(BinaryClipboard::PayloadKind::DimensionBundle);
+          +    const auto bundle = DimensionBundle::deserialize(data);
+          +    QVariantMap info;
+          +    if (!bundle) return info;
+          +    info.insert(QStringLiteral("sourceWorldName"), bundle->sourceWorldName);
+          +    info.insert(QStringLiteral("sourceDimensionName"), bundle->sourceDimensionName);
+          +    info.insert(QStringLiteral("sourceDimensionId"), bundle->sourceDimensionId);
+          +    info.insert(QStringLiteral("displayName"), bundle->displayName);
+          +    info.insert(QStringLiteral("minChunkX"), bundle->minChunkX);
+          +    info.insert(QStringLiteral("minChunkZ"), bundle->minChunkZ);
+          +    info.insert(QStringLiteral("maxChunkX"), bundle->maxChunkX);
+          +    info.insert(QStringLiteral("maxChunkZ"), bundle->maxChunkZ);
+          +    return info;
+          +}
+          +
+          +bool MapController::copyDimensionAsync(int dimension, const QString& displayName) {
+          +    if (!loader_ || !loader_->isOpen() || operationRunning() || editing_blocked_) return false;
+          +    return startRegionOperation(
+          +        tr("Copying dimension…"),
+          +        [displayName](AsyncLevelLoader& loader, const QRegion&, int dim) {
+          +            ExportedRegion region;
+          +            for (const auto& cp : loader.chunkCoords().chunksInDimension(dim)) {
+          +                if (auto raw = loader.getRawChunk(cp)) region.addChunk(*raw);
+          +            }
+          +            if (region.isEmpty()) return SelectionOperationResult::status(false, tr("This dimension has no chunks to copy."));
+          +            const auto bytes = region.serialize();
+          +            DimensionBundle bundle = makeDimensionBundle(loader, dim, displayName, region);
+          +            bundle.payload = QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size()));
+          +            return SelectionOperationResult::withClipboard(bundle.serialize(), BinaryClipboard::PayloadKind::DimensionBundle);
+          +        },
+          +        QRegion(0, 0, 1, 1), dimension, QStringLiteral("copy-dimension"));
+          +}
+          +
+          +bool MapController::exportDimensionAsync(int dimension, const QString& displayName, const QUrl& destination) {
+          +    if (!loader_ || !loader_->isOpen() || operationRunning() || editing_blocked_ || destination.isEmpty()) return false;
+          +    QUrl target = destination;
+          +    if (target.isLocalFile()) {
+          +        QString path = target.toLocalFile();
+          +        if (QFileInfo(path).suffix().compare(QStringLiteral("bdim"), Qt::CaseInsensitive) != 0) path += QStringLiteral(".bdim");
+          +        target = QUrl::fromLocalFile(path);
+          +    }
+          +    return startRegionOperation(
+          +        tr("Exporting dimension…"),
+          +        [displayName, target](AsyncLevelLoader& loader, const QRegion&, int dim) {
+          +            ExportedRegion region;
+          +            for (const auto& cp : loader.chunkCoords().chunksInDimension(dim)) {
+          +                if (auto raw = loader.getRawChunk(cp)) region.addChunk(*raw);
+          +            }
+          +            if (region.isEmpty()) return SelectionOperationResult::status(false, tr("This dimension has no chunks to export."));
+          +            const auto bytes = region.serialize();
+          +            DimensionBundle bundle = makeDimensionBundle(loader, dim, displayName, region);
+          +            bundle.payload = QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size()));
+          +            const QString error = io::DocumentIo::writeBytes(target, bundle.serialize());
+          +            return SelectionOperationResult::status(error.isEmpty(),
+          +                                                    error.isEmpty() ? QString() : tr("Could not write the dimension file: %1").arg(error));
+          +        },
+          +        QRegion(0, 0, 1, 1), dimension, QStringLiteral("export-dimension"));
+          +}
+          +
+          +bool MapController::addDimensionFromClipboardAsync(const QString& displayName, const QString& identifier, int offsetX, int offsetZ) {
+          +    const QByteArray data = context_.binaryClipboard().read(BinaryClipboard::PayloadKind::DimensionBundle);
+          +    if (data.isEmpty()) {
+          +        emit operationFailed(tr("The clipboard does not contain a copied dimension."));
+          +        return false;
+          +    }
+          +    return startDimensionImport(data, displayName, identifier, offsetX, offsetZ);
+          +}
+          +
+          +bool MapController::addDimensionFromFileAsync(const QUrl& source, const QString& displayName, const QString& identifier,
+          +                                               int offsetX, int offsetZ) {
+          +    if (source.isEmpty()) return false;
+          +    const auto read = io::fileSystem().readAll(source);
+          +    if (!read.ok()) {
+          +        emit operationFailed(tr("Could not read the dimension file: %1").arg(read.error));
+          +        return false;
+          +    }
+          +    return startDimensionImport(read.data, displayName, identifier, offsetX, offsetZ);
+          +}
+          +
+          +bool MapController::startDimensionImport(const QByteArray& data, const QString& displayName, const QString& identifier,
+          +                                         int offsetX, int offsetZ) {
+          +    if (!loader_ || !loader_->isOpen() || operationRunning() || editing_blocked_) return false;
+          +    return startRegionOperation(
+          +        tr("Importing third-party dimension…"),
+          +        [data, displayName, identifier, offsetX, offsetZ](AsyncLevelLoader& loader, const QRegion&, int) {
+          +            std::optional<DimensionBundle> bundle = DimensionBundle::deserialize(data);
+          +            if (!bundle) {
+          +                // Also accept plain .bchks region exports from the selection system.
+          +                const ExportedRegion legacy = ExportedRegion::deserialize(data.constData(), static_cast<size_t>(data.size()));
+          +                if (legacy.isEmpty())
+          +                    return SelectionOperationResult::status(false, tr("The clipboard does not contain a valid dimension bundle."));
+          +                DimensionBundle wrapped;
+          +                wrapped.displayName = displayName.trimmed();
+          +                int min_x = INT32_MAX, min_z = INT32_MAX, max_x = INT32_MIN, max_z = INT32_MIN;
+          +                for (const auto& chunk : legacy.chunks()) {
+          +                    const auto pos = chunk.pos();
+          +                    min_x = std::min(min_x, pos.x);
+          +                    min_z = std::min(min_z, pos.z);
+          +                    max_x = std::max(max_x, pos.x);
+          +                    max_z = std::max(max_z, pos.z);
+          +                }
+          +                wrapped.minChunkX = min_x;
+          +                wrapped.minChunkZ = min_z;
+          +                wrapped.maxChunkX = max_x;
+          +                wrapped.maxChunkZ = max_z;
+          +                wrapped.payload = data;
+          +                bundle = std::move(wrapped);
+          +            }
+          +            ExportedRegion region =
+          +                ExportedRegion::deserialize(bundle->payload.constData(), static_cast<size_t>(bundle->payload.size()));
+          +            if (region.isEmpty()) return SelectionOperationResult::status(false, tr("The dimension bundle contains no chunks."));
+          +
+          +            auto table = dimensionpack::readDimensionTable(loader.level());
+          +            const QString ident = identifier.trimmed().isEmpty()
+          +                                      ? dimensionpack::makeIdentifier(displayName.trimmed().isEmpty() ? bundle->displayName
+          +                                                                                                     : displayName.trimmed(),
+          +                                                                      table)
+          +                                      : identifier.trimmed();
+          +            if (table.count(ident.toStdString()) > 0)
+          +                return SelectionOperationResult::status(false, tr("Dimension %1 already exists in this world.").arg(ident));
+          +            const int target_dim = dimensionpack::allocateDimensionId(table);
+          +            if (target_dim <= 0) return SelectionOperationResult::status(false, tr("No free dimension ID is available."));
+          +
+          +            const QString pack_error = dimensionpack::writeDeclaration(QString::fromStdString(loader.level().root_path()), ident);
+          +            if (!pack_error.isEmpty())
+          +                return SelectionOperationResult::status(false, tr("Could not install the dimension declaration: %1").arg(pack_error));
+          +
+          +            for (auto& chunk : region.chunks()) {
+          +                const auto pos = chunk.pos();
+          +                chunk.move_to(bl::chunk_pos(pos.x + offsetX, pos.z + offsetZ, target_dim), &loader.level());
+          +            }
+          +            const auto edit = loader.putRawChunks(region.chunks());
+          +            if (!edit) return SelectionOperationResult::status(false, tr("Some imported chunks could not be staged."));
+          +
+          +            table[ident.toStdString()] = target_dim;
+          +            std::unordered_map<std::string, std::string> global_modifies;
+          +            global_modifies[bl::bedrock_level::CUSTOM_DIM_TABLE_KEY] = dimensionpack::encodeDimensionTable(table);
+          +            const auto commit = loader.commitEdits(global_modifies, nullptr);
+          +            if (!commit.success) return SelectionOperationResult::status(false, commit.error);
+          +
+          +            auto result = SelectionOperationResult::status(true);
+          +            result.registeredIdentifier = ident;
+          +            result.registeredDimensionId = target_dim;
+          +            result.registeredBlockX = (bundle->minChunkX + bundle->maxChunkX + 1) * 8 + offsetX * 16;
+          +            result.registeredBlockZ = (bundle->minChunkZ + bundle->maxChunkZ + 1) * 8 + offsetZ * 16;
+          +            return result;
+          +        },
+          +        QRegion(0, 0, 1, 1), dimension(), QStringLiteral("import-dimension"));
+          +}
+          +
+          +bool MapController::exportDimensionPackAsync(const QUrl& destination) {
+          +    if (!loader_ || !loader_->isOpen() || destination.isEmpty()) return false;
+          +    const QString error = dimensionpack::exportMcpack(QString::fromStdString(loader_->level().root_path()), destination);
+          +    if (!error.isEmpty()) {
+          +        emit operationFailed(tr("Could not export the behavior pack: %1").arg(error));
+          +        return false;
+          +    }
+          +    return true;
+          +}
+          +
+          +QString MapController::teleportCommand(const QString& identifier, int blockX, int blockY, int blockZ) const {
+          +    return QStringLiteral("/execute in %1 run tp @s %2 %3 %4").arg(identifier).arg(blockX).arg(blockY).arg(blockZ);
+          +}
+          +
+           void MapController::setLevelLoader(AsyncLevelLoader* loader) {
+               if (loader_ == loader) return;
+               region_import_.cancel();
+          @@ -676,7 +884,7 @@ void MapController::finishSelectionOperation() {
+                   return;
+               }
+               if (!result.clipboard.isEmpty()) {
+          -        if (!context_.binaryClipboard().write(BinaryClipboard::PayloadKind::ChunkRegion, result.clipboard)) {
+          +        if (!context_.binaryClipboard().write(result.clipboardKind, result.clipboard)) {
+                       emit operationFailed(tr("The clipboard is not available."));
+                       return;
+                   }
+          @@ -689,6 +897,10 @@ void MapController::finishSelectionOperation() {
+               const MapOperationLogResult log_result{result.affectedRegions, result.clipboard.size()};
+               logMapOperation(loguru::Verbosity_INFO, "finished", completed_action, operation_dimension_, completed_region, deleted_chunks,
+                               modified_chunks, &log_result);
+          +    if (!result.registeredIdentifier.isEmpty()) {
+          +        emit dimensionRegistered(result.registeredIdentifier, result.registeredDimensionId,
+          +                                 teleportCommand(result.registeredIdentifier, result.registeredBlockX, 80, result.registeredBlockZ));
+          +    }
+               emit operationFinished();
+           }
+           
+          diff --git a/src/include/base/binaryclipboard.h b/src/include/base/binaryclipboard.h
+          index 5986aa3..c231817 100644
+          --- a/src/include/base/binaryclipboard.h
+          +++ b/src/include/base/binaryclipboard.h
+          @@ -11,7 +11,7 @@
+           /// short marker instead.
+           class BinaryClipboard {
+              public:
+          -    enum class PayloadKind { ChunkRegion, Mcstructure, NbtTag };
+          +    enum class PayloadKind { ChunkRegion, Mcstructure, NbtTag, DimensionBundle };
+           
+               virtual ~BinaryClipboard() = default;
+           
+          diff --git a/src/include/base/clipboarddata.h b/src/include/base/clipboarddata.h
+          index 57025df..78ffa92 100644
+          --- a/src/include/base/clipboarddata.h
+          +++ b/src/include/base/clipboarddata.h
+          @@ -13,6 +13,8 @@ namespace clipboard_data {
+               inline constexpr char CHUNK_REGION_TEXT_PREFIX[] = "BedrockMap/region:v1:";
+               inline constexpr char NBT_TAG_MIME_TYPE[] = "application/x-bedrockmap-nbt";
+               inline constexpr char NBT_TAG_TEXT_PREFIX[] = "BedrockMap/nbt:v1:";
+          +    inline constexpr char DIMENSION_BUNDLE_MIME_TYPE[] = "application/x-bedrockmap-dimension";
+          +    inline constexpr char DIMENSION_BUNDLE_TEXT_PREFIX[] = "BedrockMap/dimension:v1:";
+           
+               QByteArray read(const QMimeData* mimeData, const char* mimeType, const QStringList& fileExtensions);
+           
+          @@ -71,6 +73,24 @@ namespace clipboard_data {
+                   write(mimeData, NBT_TAG_MIME_TYPE, raw);
+                   mimeData.setText(QString::fromLatin1(NBT_TAG_TEXT_PREFIX) + QString::fromLatin1(raw.toBase64()));
+               }
+          +
+          +    inline QByteArray readDimensionBundle(const QMimeData* mimeData) {
+          +        if (!mimeData) return {};
+          +        const auto raw = mimeData->data(QString::fromLatin1(DIMENSION_BUNDLE_MIME_TYPE));
+          +        if (!raw.isEmpty()) return raw;
+          +
+          +        const QString prefix = QString::fromLatin1(DIMENSION_BUNDLE_TEXT_PREFIX);
+          +        const QString text = mimeData->text();
+          +        if (!text.startsWith(prefix)) return {};
+          +        const auto decoded =
+          +            QByteArray::fromBase64Encoding(text.sliced(prefix.size()).toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+          +        return decoded ? decoded.decoded : QByteArray{};
+          +    }
+          +
+          +    inline void writeDimensionBundle(QMimeData& mimeData, const QByteArray& raw) {
+          +        write(mimeData, DIMENSION_BUNDLE_MIME_TYPE, raw);
+          +        mimeData.setText(QString::fromLatin1(DIMENSION_BUNDLE_TEXT_PREFIX) + QString::fromLatin1(raw.toBase64()));
+          +    }
+           }  // namespace clipboard_data
+           
+           #endif  // BEDROCKMAP_CLIPBOARDDATA_H
+          diff --git a/src/include/base/dimensionbundle.h b/src/include/base/dimensionbundle.h
+          new file mode 100644
+          index 0000000..7c11788
+          --- /dev/null
+          +++ b/src/include/base/dimensionbundle.h
+          @@ -0,0 +1,29 @@
+          +#ifndef BEDROCKMAP_DIMENSIONBUNDLE_H
+          +#define BEDROCKMAP_DIMENSIONBUNDLE_H
+          +
+          +#include <QByteArray>
+          +#include <QString>
+          +#include <optional>
+          +
+          +/// Portable payload for exporting or copying a whole dimension between worlds.
+          +/// Wraps an ExportedRegion blob with the metadata needed to register it as a
+          +/// third-party custom dimension in the target world.
+          +struct DimensionBundle {
+          +    static constexpr quint32 kMagic = 0x424D444D;  // "BMDM"
+          +    static constexpr quint32 kVersion = 1;
+          +
+          +    QString sourceWorldName;
+          +    QString sourceDimensionName;
+          +    qint32 sourceDimensionId{0};
+          +    QString displayName;
+          +    qint32 minChunkX{0};
+          +    qint32 minChunkZ{0};
+          +    qint32 maxChunkX{0};
+          +    qint32 maxChunkZ{0};
+          +    QByteArray payload;  // ExportedRegion::serialize() output
+          +
+          +    [[nodiscard]] QByteArray serialize() const;
+          +    [[nodiscard]] static std::optional<DimensionBundle> deserialize(const QByteArray& data);
+          +};
+          +
+          +#endif  // BEDROCKMAP_DIMENSIONBUNDLE_H
+          diff --git a/src/include/controller/mapcontroller.h b/src/include/controller/mapcontroller.h
+          index 7163a39..9cb44a8 100644
+          --- a/src/include/controller/mapcontroller.h
+          +++ b/src/include/controller/mapcontroller.h
+          @@ -109,6 +109,15 @@ class MapController final : public QObject {
+               Q_INVOKABLE bool setSelectionBiomeAsync(int biome);
+               Q_INVOKABLE bool copySelectionAsync();
+               Q_INVOKABLE bool exportSelectionAsync(const QUrl& destination);
+          +    // International Bedrock Edition third-party dimension transfer.
+          +    [[nodiscard]] Q_INVOKABLE QVariantMap clipboardDimensionInfo() const;
+          +    Q_INVOKABLE bool copyDimensionAsync(int dimension, const QString& displayName);
+          +    Q_INVOKABLE bool exportDimensionAsync(int dimension, const QString& displayName, const QUrl& destination);
+          +    Q_INVOKABLE bool addDimensionFromClipboardAsync(const QString& displayName, const QString& identifier, int offsetX, int offsetZ);
+          +    Q_INVOKABLE bool addDimensionFromFileAsync(const QUrl& source, const QString& displayName, const QString& identifier,
+          +                                                int offsetX, int offsetZ);
+          +    Q_INVOKABLE bool exportDimensionPackAsync(const QUrl& destination);
+          +    [[nodiscard]] Q_INVOKABLE QString teleportCommand(const QString& identifier, int blockX, int blockY, int blockZ) const;
+               [[nodiscard]] Q_INVOKABLE QVariantList biomeOptions() const;
+               [[nodiscard]] Q_INVOKABLE QVariantList customDimensionOptions() const;
+               [[nodiscard]] Q_INVOKABLE QVariantMap mapFilterOptions() const;
+          @@ -133,6 +142,7 @@ class MapController final : public QObject {
+               void operationChanged();
+               void operationFinished();
+               void operationFailed(const QString& message);
+          +    void dimensionRegistered(const QString& identifier, int dimensionId, const QString& teleportCommand);
+               void mapDataChanged(const QRegion& region, int dimension);
+               void mapFilterChanged();
+               void worldStateChanged();
+          @@ -149,16 +159,25 @@ class MapController final : public QObject {
+                   QByteArray clipboard;
+                   bool imported{false};
+                   std::size_t affectedRegions{};
+          +        BinaryClipboard::PayloadKind clipboardKind{BinaryClipboard::PayloadKind::ChunkRegion};
+          +        QString registeredIdentifier;
+          +        int registeredDimensionId{0};
+          +        int registeredBlockX{0};
+          +        int registeredBlockZ{0};
+           
+                   static SelectionOperationResult fromEdit(const ChunkEditResult& edit, QString error);
+           
+                   static SelectionOperationResult status(bool success, QString error = {}) { return {success, std::move(error), {}}; }
+           
+          -        static SelectionOperationResult withClipboard(QByteArray clipboard) { return {true, {}, std::move(clipboard)}; }
+          +        static SelectionOperationResult withClipboard(QByteArray clipboard,
+          +                                                      BinaryClipboard::PayloadKind kind = BinaryClipboard::PayloadKind::ChunkRegion) {
+          +            return {true, {}, std::move(clipboard), false, {}, kind};
+          +        }
+               };
+               using SelectionOperation = std::function<SelectionOperationResult(AsyncLevelLoader&, const QRegion&, int)>;
+               bool startSelectionOperation(QString text, SelectionOperation operation, QString action);
+               bool startRegionOperation(QString text, SelectionOperation operation, const QRegion& region, int dimension, QString action);
+          +    bool startDimensionImport(const QByteArray& data, const QString& displayName, const QString& identifier, int offsetX, int offsetZ);
+               void finishSelectionOperation();
+           
+               MapViewState& map_view_state_;
+          diff --git a/src/include/loader/dimensionpack.h b/src/include/loader/dimensionpack.h
+          new file mode 100644
+          index 0000000..906085f
+          --- /dev/null
+          +++ b/src/include/loader/dimensionpack.h
+          @@ -0,0 +1,38 @@
+          +#ifndef BEDROCKMAP_DIMENSIONPACK_H
+          +#define BEDROCKMAP_DIMENSIONPACK_H
+          +
+          +#include <QByteArray>
+          +#include <QString>
+          +#include <QUrl>
+          +#include <string>
+          +#include <unordered_map>
+          +
+          +#include "bedrock_level.h"
+          +
+          +/// Universal behavior pack + DimensionNameIdTable helpers for international
+          +/// Bedrock Edition custom dimensions.
+          +///
+          +/// One fixed-UUID behavior pack is installed per world. Each imported dimension
+          +/// adds a declaration file under that pack's dimensions/ directory and one
+          +/// entry in the LevelDB "DimensionNameIdTable" record, so adding dimensions
+          +/// never requires reinstalling the pack.
+          +namespace dimensionpack {
+          +    inline constexpr char PACK_UUID[] = "7f3c2b91-5e4a-4c8d-9a12-6b0e8d4f2c31";
+          +    inline constexpr char PACK_DIR[] = "bedrockmap_dimensions";
+          +    inline constexpr char IDENTIFIER_PREFIX[] = "bedrockmap:";
+          +
+          +    [[nodiscard]] QString packRoot(const QString& worldRoot);
+          +    [[nodiscard]] QString sanitizeName(const QString& input);
+          +    [[nodiscard]] QString makeIdentifier(const QString& displayName, const std::unordered_map<std::string, int>& table);
+          +    [[nodiscard]] int allocateDimensionId(const std::unordered_map<std::string, int>& table);
+          +    [[nodiscard]] std::unordered_map<std::string, int> readDimensionTable(bl::bedrock_level& level);
+          +    [[nodiscard]] std::string encodeDimensionTable(const std::unordered_map<std::string, int>& table);
+          +    [[nodiscard]] QByteArray manifestJson();
+          +    [[nodiscard]] QByteArray declarationJson(const QString& identifier);
+          +    /// Empty string on success, otherwise a user-facing error.
+          +    [[nodiscard]] QString installPack(const QString& worldRoot);
+          +    [[nodiscard]] QString writeDeclaration(const QString& worldRoot, const QString& identifier);
+          +    [[nodiscard]] QString exportMcpack(const QString& worldRoot, const QUrl& destination);
+          +}  // namespace dimensionpack
+          +
+          +#endif  // BEDROCKMAP_DIMENSIONPACK_H
+          diff --git a/src/loader/dimensionpack.cpp b/src/loader/dimensionpack.cpp
+          new file mode 100644
+          index 0000000..40b098e
+          --- /dev/null
+          +++ b/src/loader/dimensionpack.cpp
+          @@ -0,0 +1,217 @@
+          +#include "loader/dimensionpack.h"
+          +
+          +#include <QtCore/private/qzipwriter_p.h>
+          +
+          +#include <QBuffer>
+          +#include <QCoreApplication>
+          +#include <QDir>
+          +#include <QFile>
+          +#include <QFileInfo>
+          +#include <QJsonArray>
+          +#include <QJsonDocument>
+          +#include <QJsonObject>
+          +#include <QRegularExpression>
+          +#include <QSet>
+          +#include <span>
+          +#include <utility>
+          +
+          +#include "io/documentio.h"
+          +#include "nbt.h"
+          +
+          +namespace {
+          +    QString writeTextFile(const QString& path, const QByteArray& bytes) {
+          +        return io::DocumentIo::writeBytes(QUrl::fromLocalFile(path), bytes);
+          +    }
+          +
+          +    QByteArray readTextFile(const QString& path) {
+          +        QFile file(path);
+          +        if (!file.open(QIODevice::ReadOnly)) return {};
+          +        return file.readAll();
+          +    }
+          +}  // namespace
+          +
+          +namespace dimensionpack {
+          +    QString packRoot(const QString& worldRoot) {
+          +        return QDir(worldRoot).filePath(QStringLiteral("behavior_packs/%1").arg(QString::fromLatin1(PACK_DIR)));
+          +    }
+          +
+          +    QString sanitizeName(const QString& input) {
+          +        QString cleaned = input.toLower();
+          +        cleaned.replace(QRegularExpression(QStringLiteral("[^a-z0-9_]+")), QStringLiteral("_"));
+          +        cleaned.remove(QRegularExpression(QStringLiteral("^_+|_+$")));
+          +        if (cleaned.isEmpty()) return QStringLiteral("custom");
+          +        if (cleaned.size() > 48) cleaned = cleaned.left(48);
+          +        return cleaned;
+          +    }
+          +
+          +    QString makeIdentifier(const QString& displayName, const std::unordered_map<std::string, int>& table) {
+          +        const QString base = QString::fromLatin1(IDENTIFIER_PREFIX) + sanitizeName(displayName);
+          +        QString candidate = base;
+          +        for (int suffix = 2; table.count(candidate.toStdString()) > 0; ++suffix)
+          +            candidate = QStringLiteral("%1_%2").arg(base).arg(suffix);
+          +        return candidate;
+          +    }
+          +
+          +    int allocateDimensionId(const std::unordered_map<std::string, int>& table) {
+          +        QSet<int> used;
+          +        for (const auto& [name, id] : table) used.insert(id);
+          +        for (int id = 3; id < 1000000; ++id) {
+          +            if (id == 21) continue;  // Reserved on some Bedrock variants.
+          +            if (!used.contains(id)) return id;
+          +        }
+          +        return 0;
+          +    }
+          +
+          +    std::unordered_map<std::string, int> readDimensionTable(bl::bedrock_level& level) {
+          +        std::unordered_map<std::string, int> result;
+          +        if (!level.is_open() || !level.db()) return result;
+          +        std::string value;
+          +        const auto status = level.db()->Get(leveldb::ReadOptions(), bl::bedrock_level::CUSTOM_DIM_TABLE_KEY, &value);
+          +        if (!status.ok()) return result;
+          +        const auto parsed = bl::nbt::parse_one(std::span<const bl::byte_t>(value.data(), value.size()));
+          +        if (!parsed || parsed.consumed_length != value.size()) {
+          +            delete parsed.root;
+          +            return result;
+          +        }
+          +        if (auto* entries = dynamic_cast<bl::nbt::compound_tag*>(parsed.root->get("entries"))) {
+          +            for (const auto& [name, tag] : entries->value) {
+          +                if (auto* int_tag = dynamic_cast<bl::nbt::int_tag*>(tag)) result[name] = int_tag->value;
+          +            }
+          +        }
+          +        delete parsed.root;
+          +        return result;
+          +    }
+          +
+          +    std::string encodeDimensionTable(const std::unordered_map<std::string, int>& table) {
+          +        bl::nbt::compound_tag root("");
+          +        auto* entries = new bl::nbt::compound_tag("entries");
+          +        for (const auto& [name, id] : table) entries->put(new bl::nbt::int_tag(name, id));
+          +        root.put(entries);
+          +        return root.serialize();
+          +    }
+          +
+          +    QByteArray manifestJson() {
+          +        QJsonObject header;
+          +        header.insert(QStringLiteral("name"), QStringLiteral("BedrockMap Dimensions"));
+          +        header.insert(QStringLiteral("description"), QStringLiteral("Universal custom dimension declarations by BedrockMap"));
+          +        header.insert(QStringLiteral("uuid"), QString::fromLatin1(PACK_UUID));
+          +        header.insert(QStringLiteral("version"), QJsonArray{1, 0, 0});
+          +        header.insert(QStringLiteral("min_engine_version"), QJsonArray{1, 26, 50});
+          +
+          +        QJsonObject module;
+          +        module.insert(QStringLiteral("type"), QStringLiteral("data"));
+          +        module.insert(QStringLiteral("uuid"), QStringLiteral("c2e8a4f7-91b3-4d60-8f5a-3e7d9b1c6a42"));
+          +        module.insert(QStringLiteral("version"), QJsonArray{1, 0, 0});
+          +
+          +        QJsonObject root;
+          +        root.insert(QStringLiteral("format_version"), 2);
+          +        root.insert(QStringLiteral("header"), header);
+          +        root.insert(QStringLiteral("modules"), QJsonArray{module});
+          +        return QJsonDocument(root).toJson(QJsonDocument::Indented);
+          +    }
+          +
+          +    QByteArray declarationJson(const QString& identifier) {
+          +        QJsonObject description;
+          +        description.insert(QStringLiteral("identifier"), identifier);
+          +
+          +        QJsonObject generation;
+          +        generation.insert(QStringLiteral("generator_type"), QStringLiteral("void"));
+          +
+          +        QJsonObject height;
+          +        height.insert(QStringLiteral("min_y"), -64);
+          +        height.insert(QStringLiteral("height_range"), 384);
+          +
+          +        QJsonObject biome;
+          +        biome.insert(QStringLiteral("biome"), QStringLiteral("minecraft:plains"));
+          +
+          +        QJsonObject components;
+          +        components.insert(QStringLiteral("minecraft:generation"), generation);
+          +        components.insert(QStringLiteral("minecraft:dimension_height"), height);
+          +        components.insert(QStringLiteral("minecraft:default_biome"), biome);
+          +
+          +        QJsonObject dimension;
+          +        dimension.insert(QStringLiteral("description"), description);
+          +        dimension.insert(QStringLiteral("components"), components);
+          +
+          +        QJsonObject root;
+          +        root.insert(QStringLiteral("format_version"), QStringLiteral("1.26.50"));
+          +        root.insert(QStringLiteral("minecraft:dimension"), dimension);
+          +        return QJsonDocument(root).toJson(QJsonDocument::Indented);
+          +    }
+          +
+          +    QString installPack(const QString& worldRoot) {
+          +        if (worldRoot.isEmpty()) return QStringLiteral("The world path is unavailable.");
+          +        const QString root = packRoot(worldRoot);
+          +        QDir().mkpath(QDir(root).filePath(QStringLiteral("dimensions")));
+          +
+          +        const QString manifestPath = QDir(root).filePath(QStringLiteral("manifest.json"));
+          +        const QString error = writeTextFile(manifestPath, manifestJson());
+          +        if (!error.isEmpty()) return error;
+          +
+          +        const QString enabledPath = QDir(worldRoot).filePath(QStringLiteral("world_behavior_packs.json"));
+          +        QJsonArray packs;
+          +        const QByteArray existing = readTextFile(enabledPath);
+          +        if (!existing.isEmpty()) {
+          +            const QJsonDocument doc = QJsonDocument::fromJson(existing);
+          +            if (doc.isArray()) packs = doc.array();
+          +        }
+          +        bool found = false;
+          +        for (const auto& value : packs) {
+          +            if (value.isObject() && value.toObject().value(QStringLiteral("pack_id")).toString() == QString::fromLatin1(PACK_UUID))
+          +                found = true;
+          +        }
+          +        if (!found) {
+          +            QJsonObject entry;
+          +            entry.insert(QStringLiteral("pack_id"), QString::fromLatin1(PACK_UUID));
+          +            entry.insert(QStringLiteral("version"), QJsonArray{1, 0, 0});
+          +            packs.append(entry);
+          +            const QString enabledError =
+          +                writeTextFile(enabledPath, QJsonDocument(packs).toJson(QJsonDocument::Indented));
+          +            if (!enabledError.isEmpty()) return enabledError;
+          +        }
+          +        return {};
+          +    }
+          +
+          +    QString writeDeclaration(const QString& worldRoot, const QString& identifier) {
+          +        const QString error = installPack(worldRoot);
+          +        if (!error.isEmpty()) return error;
+          +        const QString path = QDir(packRoot(worldRoot)).filePath(
+          +            QStringLiteral("dimensions/%1.json").arg(sanitizeName(identifier)));
+          +        return writeTextFile(path, declarationJson(identifier));
+          +    }
+          +
+          +    QString exportMcpack(const QString& worldRoot, const QUrl& destination) {
+          +        const QString root = packRoot(worldRoot);
+          +        if (!QFileInfo::exists(QDir(root).filePath(QStringLiteral("manifest.json")))) {
+          +            const QString error = installPack(worldRoot);
+          +            if (!error.isEmpty()) return error;
+          +        }
+          +        QByteArray archive_bytes;
+          +        QBuffer buffer(&archive_bytes);
+          +        if (!buffer.open(QIODevice::WriteOnly)) return buffer.errorString();
+          +        QZipWriter writer(&buffer);
+          +        writer.setCompressionPolicy(QZipWriter::AutoCompress);
+          +
+          +        const auto addFile = [&](const QString& relative, const QString& absolute) -> QString {
+          +            QFile src(absolute);
+          +            if (!src.open(QIODevice::ReadOnly)) return src.errorString();
+          +            writer.addFile(relative, src.readAll());
+          +            return writer.status() == QZipWriter::NoError ? QString() : QStringLiteral("ZIP write failed.");
+          +        };
+          +
+          +        QString error = addFile(QStringLiteral("manifest.json"), QDir(root).filePath(QStringLiteral("manifest.json")));
+          +        if (error.isEmpty()) {
+          +            const QString declarations_dir = QDir(root).filePath(QStringLiteral("dimensions"));
+          +            const QStringList declarations = QDir(declarations_dir).entryList(QStringList{QStringLiteral("*.json")}, QDir::Files);
+          +            for (const auto& name : declarations) {
+          +                error = addFile(QStringLiteral("dimensions/%1").arg(name), QDir(declarations_dir).filePath(name));
+          +                if (!error.isEmpty()) break;
+          +            }
+          +        }
+          +        writer.close();
+          +        buffer.close();
+          +        if (error.isEmpty() && writer.status() != QZipWriter::NoError) error = QStringLiteral("ZIP write failed.");
+          +        if (!error.isEmpty()) return error;
+          +        return io::DocumentIo::writeBytes(destination, archive_bytes);
+          +    }
+          +}  // namespace dimensionpack
+          diff --git a/src/qml/CustomDimensionDialog.qml b/src/qml/CustomDimensionDialog.qml
+          index 89818da..e866721 100644
+          --- a/src/qml/CustomDimensionDialog.qml
+          +++ b/src/qml/CustomDimensionDialog.qml
+          @@ -11,6 +11,7 @@ AppDialog {
+           
+               property var dimensions: []
+               signal dimensionAccepted(int dimension)
+          +    signal addThirdPartyDimensionRequested
+           
+               title: qsTr("Custom dimension")
+               preferredWidth: Theme.ui(380)
+          @@ -110,6 +111,14 @@ AppDialog {
+                           Layout.fillWidth: true
+                       }
+           
+          +            AppButton {
+          +                text: qsTr("+ Add dimension")
+          +                onClicked: {
+          +                    root.close()
+          +                    root.addThirdPartyDimensionRequested()
+          +                }
+          +            }
+          +
+                       AppButton {
+                           text: qsTr("Cancel")
+                           onClicked: root.close()
+          diff --git a/src/qml/MapCanvas.qml b/src/qml/MapCanvas.qml
+          index abd162f..dab5834 100644
+          --- a/src/qml/MapCanvas.qml
+          +++ b/src/qml/MapCanvas.qml
+          @@ -91,6 +91,19 @@ Item {
+                   }
+               }
+           
+          +    FileUrlDialog {
+          +        id: dimensionExportDialog
+          +        title: qsTr("Export whole dimension")
+          +        fileMode: FileDialog.SaveFile
+          +        defaultSuffix: "bdim"
+          +        nameFilters: [qsTr("Dimension bundles (*.bdim)"), FileDialogSupport.allFilesFilter]
+          +        property int dimension: 0
+          +        onAccepted: {
+          +            if (canvas.controller)
+          +                canvas.controller.exportDimensionAsync(dimension, canvas.dimensionLabel(dimension), selectedUrl)
+          +        }
+          +    }
+          +
+               FileUrlDialog {
+                   id: screenshotDialog
+                   title: qsTr("Save screenshot")
+          @@ -123,6 +136,8 @@ Item {
+                   onSetBiomeRequested: canvas.openBiomePicker()
+                   onCopySelectionRequested: canvas.copySelectedChunks()
+                   onExportSelectionRequested: canvas.openChunkRegionExport()
+          +        onCopyDimensionRequested: canvas.copyWholeDimension()
+          +        onExportDimensionRequested: canvas.openDimensionExport()
+                   onPasteRequested: canvas.pasteAtRequestedPosition()
+                   onImportRequested: canvas.openChunkImportDialog()
+                   onCopyTextRequested: function (text) {
+          @@ -369,6 +384,21 @@ Item {
+                   exportDialog.selectedFile = FileDialogSupport.selectedUrl(exportDialog, "chunkregion.bchks")
+                   exportDialog.open()
+               }
+          +    function dimensionLabel(dim) {
+          +        return dim === 0 ? qsTr("Overworld") : dim === 1 ? qsTr("Nether") : dim === 2 ? qsTr("The End")
+          +                         : qsTr("Dimension %1").arg(dim)
+          +    }
+          +    function copyWholeDimension() {
+          +        if (canvas.controller)
+          +            canvas.controller.copyDimensionAsync(canvas.controller.dimension, canvas.dimensionLabel(canvas.controller.dimension))
+          +    }
+          +    function openDimensionExport() {
+          +        if (!canvas.controller) return
+          +        dimensionExportDialog.dimension = canvas.controller.dimension
+          +        dimensionExportDialog.selectedFile =
+          +            FileDialogSupport.selectedUrl(dimensionExportDialog, "dimension-" + canvas.controller.dimension + ".bdim")
+          +        dimensionExportDialog.open()
+          +    }
+               function openScreenshotDialog() {
+                   screenshotDialog.selectedFile = FileDialogSupport.selectedUrl(screenshotDialog, "map-screenshot.png")
+                   screenshotDialog.open()
+          diff --git a/src/qml/MapContextMenu.qml b/src/qml/MapContextMenu.qml
+          index 810d4e7..8f54c21 100644
+          --- a/src/qml/MapContextMenu.qml
+          +++ b/src/qml/MapContextMenu.qml
+          @@ -22,6 +22,8 @@ AppMenu {
+               signal setBiomeRequested
+               signal copySelectionRequested
+               signal exportSelectionRequested
+          +    signal copyDimensionRequested
+          +    signal exportDimensionRequested
+               signal pasteRequested
+               signal importRequested
+               signal copyTextRequested(string text)
+          @@ -89,6 +91,19 @@ AppMenu {
+           
+               AppMenuSeparator {}
+           
+          +    AppMenuItem {
+          +        text: qsTr("Copy whole dimension")
+          +        enabled: root.operationEnabled
+          +        onTriggered: root.copyDimensionRequested()
+          +    }
+          +    AppMenuItem {
+          +        text: qsTr("Export whole dimension")
+          +        enabled: root.operationEnabled
+          +        onTriggered: root.exportDimensionRequested()
+          +    }
+          +
+          +    AppMenuSeparator {}
+          +
+               AppMenu {
+                   title: qsTr("Copy info")
+           
+          diff --git a/src/qml/ThirdPartyDimensionDialog.qml b/src/qml/ThirdPartyDimensionDialog.qml
+          new file mode 100644
+          index 0000000..d43995a
+          --- /dev/null
+          +++ b/src/qml/ThirdPartyDimensionDialog.qml
+          @@ -0,0 +1,268 @@
+          +pragma ComponentBehavior: Bound
+          +
+          +import BedrockMap 1.0
+          +import QtQuick
+          +import QtQuick.Controls
+          +import QtQuick.Layouts
+          +import "controls"
+          +
+          +/// Import a whole dimension from another world as an international Bedrock
+          +/// Edition custom dimension, using one universal behavior pack per world.
+          +AppDialog {
+          +    id: root
+          +
+          +    property var controller: null
+          +    property string teleportCommand: ""
+          +    property var clipboardInfo: ({})
+          +
+          +    title: qsTr("Add third-party dimension")
+          +    preferredWidth: Theme.ui(460)
+          +    preferredHeight: Theme.ui(540)
+          +
+          +    function refreshClipboardInfo() {
+          +        clipboardInfo = root.controller ? root.controller.clipboardDimensionInfo() : ({})
+          +    }
+          +
+          +    function openDialog() {
+          +        sourceSwitch.currentIndex = 0
+          +        nameField.text = ""
+          +        identifierField.text = ""
+          +        offsetXField.text = "0"
+          +        offsetZField.text = "0"
+          +        teleportCommand = ""
+          +        refreshClipboardInfo()
+          +        open()
+          +    }
+          +
+          +    Connections {
+          +        target: root.controller
+          +        function onDimensionRegistered(identifier, dimensionId, command) {
+          +            root.teleportCommand = command
+          +            App.notifications.info(qsTr("Dimension %1 registered (ID %2).").arg(identifier).arg(dimensionId))
+          +        }
+          +    }
+          +
+          +    FileUrlDialog {
+          +        id: dimensionFileDialog
+          +        title: qsTr("Select dimension bundle")
+          +        fileMode: FileDialog.OpenFile
+          +        nameFilters: [qsTr("Dimension bundles (*.bdim *.bchks)"), FileDialogSupport.allFilesFilter]
+          +        property int offsetX: 0
+          +        property int offsetZ: 0
+          +        onAccepted: {
+          +            if (root.controller)
+          +                root.controller.addDimensionFromFileAsync(selectedUrl, nameField.text, identifierField.text, offsetX, offsetZ)
+          +        }
+          +    }
+          +
+          +    FileUrlDialog {
+          +        id: exportDimensionDialog
+          +        title: qsTr("Export dimension bundle")
+          +        fileMode: FileDialog.SaveFile
+          +        defaultSuffix: "bdim"
+          +        nameFilters: [qsTr("Dimension bundles (*.bdim)"), FileDialogSupport.allFilesFilter]
+          +        property int dimension: 0
+          +        onAccepted: {
+          +            if (root.controller)
+          +                root.controller.exportDimensionAsync(dimension, nameField.text, selectedUrl)
+          +        }
+          +    }
+          +
+          +    FileUrlDialog {
+          +        id: exportPackDialog
+          +        title: qsTr("Export universal behavior pack")
+          +        fileMode: FileDialog.SaveFile
+          +        defaultSuffix: "mcpack"
+          +        nameFilters: [qsTr("Behavior packs (*.mcpack)"), FileDialogSupport.allFilesFilter]
+          +        onAccepted: {
+          +            if (root.controller)
+          +                root.controller.exportDimensionPackAsync(selectedUrl)
+          +        }
+          +    }
+          +
+          +    contentItem: ColumnLayout {
+          +        spacing: Theme.gapMedium
+          +
+          +        SectionLabel {
+          +            text: qsTr("Source")
+          +        }
+          +
+          +        AppSegmentedControl {
+          +            id: sourceSwitch
+          +            Layout.fillWidth: true
+          +            options: [qsTr("Clipboard"), qsTr("File")]
+          +            onActivated: index => {
+          +                if (index === 0) root.refreshClipboardInfo()
+          +            }
+          +        }
+          +
+          +        Rectangle {
+          +            Layout.fillWidth: true
+          +            visible: sourceSwitch.currentIndex === 0
+          +            radius: Theme.radiusMedium
+          +            color: Theme.surfaceAlt
+          +            implicitHeight: clipboardColumn.implicitHeight + Theme.gapMedium * 2
+          +
+          +            ColumnLayout {
+          +                id: clipboardColumn
+          +                anchors.fill: parent
+          +                anchors.margins: Theme.gapMedium
+          +                spacing: Theme.gapTiny
+          +
+          +                Text {
+          +                    Layout.fillWidth: true
+          +                    text: root.clipboardInfo.sourceWorldName
+          +                          ? qsTr("Copied from: %1 / %2").arg(root.clipboardInfo.sourceWorldName || "")
+          +                                                           .arg(root.clipboardInfo.sourceDimensionName || "")
+          +                          : qsTr("No dimension bundle in clipboard. Export a dimension first.")
+          +                    color: root.clipboardInfo.sourceWorldName ? Theme.text : Theme.muted
+          +                    font.pixelSize: Theme.fontMedium
+          +                    wrapMode: Text.Wrap
+          +                }
+          +                Text {
+          +                    Layout.fillWidth: true
+          +                    visible: !!root.clipboardInfo.sourceWorldName
+          +                    text: qsTr("Chunk range: %1..%2 , %3..%4")
+          +                        .arg(root.clipboardInfo.minChunkX)
+          +                        .arg(root.clipboardInfo.maxChunkX)
+          +                        .arg(root.clipboardInfo.minChunkZ)
+          +                        .arg(root.clipboardInfo.maxChunkZ)
+          +                    color: Theme.muted
+          +                    font.pixelSize: Theme.fontSmall
+          +                }
+          +            }
+          +        }
+          +
+          +        SectionLabel {
+          +            text: qsTr("Dimension details")
+          +        }
+          +
+          +        AppTextField {
+          +            id: nameField
+          +            Layout.fillWidth: true
+          +            placeholderText: qsTr("Display name (optional)")
+          +        }
+          +
+          +        AppTextField {
+          +            id: identifierField
+          +            Layout.fillWidth: true
+          +            placeholderText: qsTr("Identifier (optional, e.g. bedrockmap:a_overworld)")
+          +        }
+          +
+          +        RowLayout {
+          +            Layout.fillWidth: true
+          +            spacing: Theme.gapSmall
+          +
+          +            AppTextField {
+          +                id: offsetXField
+          +                Layout.fillWidth: true
+          +                placeholderText: qsTr("Offset X (chunks)")
+          +                validator: IntValidator {}
+          +            }
+          +            AppTextField {
+          +                id: offsetZField
+          +                Layout.fillWidth: true
+          +                placeholderText: qsTr("Offset Z (chunks)")
+          +                validator: IntValidator {}
+          +            }
+          +        }
+          +
+          +        Text {
+          +            Layout.fillWidth: true
+          +            text: qsTr("One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.")
+          +            color: Theme.muted
+          +            font.pixelSize: Theme.fontSmall
+          +            wrapMode: Text.Wrap
+          +        }
+          +
+          +        Rectangle {
+          +            Layout.fillWidth: true
+          +            visible: root.teleportCommand.length > 0
+          +            radius: Theme.radiusMedium
+          +            color: Theme.surfaceAlt
+          +            implicitHeight: commandColumn.implicitHeight + Theme.gapMedium * 2
+          +
+          +            ColumnLayout {
+          +                id: commandColumn
+          +                anchors.fill: parent
+          +                anchors.margins: Theme.gapMedium
+          +                spacing: Theme.gapTiny
+          +
+          +                Text {
+          +                    Layout.fillWidth: true
+          +                    text: qsTr("Enter in Minecraft:")
+          +                    color: Theme.muted
+          +                    font.pixelSize: Theme.fontSmall
+          +                }
+          +                Text {
+          +                    Layout.fillWidth: true
+          +                    text: root.teleportCommand
+          +                    color: Theme.text
+          +                    font.pixelSize: Theme.fontMedium
+          +                    wrapMode: Text.WrapAnywhere
+          +                }
+          +                AppButton {
+          +                    text: qsTr("Copy command")
+          +                    onClicked: {
+          +                        if (root.controller) root.controller.copyText(root.teleportCommand)
+          +                        App.notifications.info(qsTr("Command copied."))
+          +                    }
+          +                }
+          +            }
+          +        }
+          +
+          +        Item {
+          +            Layout.fillWidth: true
+          +            Layout.fillHeight: true
+          +        }
+          +
+          +        RowLayout {
+          +            Layout.fillWidth: true
+          +            spacing: Theme.gapSmall
+          +
+          +            AppButton {
+          +                text: qsTr("Export pack")
+          +                onClicked: {
+          +                    exportPackDialog.selectedFile = FileDialogSupport.selectedUrl(exportPackDialog, "bedrockmap_dimensions.mcpack")
+          +                    exportPackDialog.open()
+          +                }
+          +            }
+          +            AppButton {
+          +                text: qsTr("Export current dimension")
+          +                onClicked: {
+          +                    exportDimensionDialog.dimension = root.controller ? root.controller.dimension : 0
+          +                    exportDimensionDialog.selectedFile =
+          +                        FileDialogSupport.selectedUrl(exportDimensionDialog, "dimension.bdim")
+          +                    exportDimensionDialog.open()
+          +                }
+          +            }
+          +            Item {
+          +                Layout.fillWidth: true
+          +            }
+          +            AppButton {
+          +                text: qsTr("Cancel")
+          +                onClicked: root.close()
+          +            }
+          +            AppButton {
+          +                text: qsTr("Add")
+          +                primary: true
+          +                enabled: !!root.controller
+          +                onClicked: {
+          +                    const dx = parseInt(offsetXField.text, 10) || 0
+          +                    const dz = parseInt(offsetZField.text, 10) || 0
+          +                    if (sourceSwitch.currentIndex === 0) {
+          +                        if (!root.clipboardInfo.sourceWorldName) {
+          +                            App.notifications.info(qsTr("No dimension bundle in clipboard."))
+          +                            return
+          +                        }
+          +                        root.controller.addDimensionFromClipboardAsync(nameField.text, identifierField.text, dx, dz)
+          +                    } else {
+          +                        dimensionFileDialog.offsetX = dx
+          +                        dimensionFileDialog.offsetZ = dz
+          +                        dimensionFileDialog.open()
+          +                    }
+          +                }
+          +            }
+          +        }
+          +    }
+          +}
+          diff --git a/src/qml/WorldWorkspace.qml b/src/qml/WorldWorkspace.qml
+          index 70d16c2..79b743b 100644
+          --- a/src/qml/WorldWorkspace.qml
+          +++ b/src/qml/WorldWorkspace.qml
+          @@ -289,10 +289,6 @@ Item {
+                   if (!mapController)
+                       return
+                   const options = mapController.customDimensionOptions()
+          -        if (options.length === 0) {
+          -            App.notifications.info(qsTr("This world has no custom dimensions."))
+          -            return
+          -        }
+                   customDimensionDialog.openFor(options, mapController.dimension)
+               }
+               function toggleMapOverlay(name) {
+          @@ -885,5 +881,11 @@ Item {
+               CustomDimensionDialog {
+                   id: customDimensionDialog
+                   onDimensionAccepted: dimension => workspace.mapController.setDimension(dimension)
+          +        onAddThirdPartyDimensionRequested: thirdPartyDimensionDialog.openDialog()
+          +    }
+          +
+          +    ThirdPartyDimensionDialog {
+          +        id: thirdPartyDimensionDialog
+          +        controller: workspace.mapController
+               }
+           }
+          PATCH
+          if git apply --check /tmp/dimension-feature.patch 2>/dev/null; then
+            git apply /tmp/dimension-feature.patch
+            echo "Third-party dimension feature applied"
+          elif git apply -R --check /tmp/dimension-feature.patch 2>/dev/null; then
+            echo "Third-party dimension feature already present -> skip"
+          else
+            echo "ERROR: cannot apply third-party dimension feature patch"
+            exit 1
+          fi
+
       # ---------- 2. 基础构建工具 ----------
       - name: Install build tools
         run: |
