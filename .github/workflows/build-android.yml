@@ -1313,6 +1313,7 @@ jobs:
           +                    Layout.fillWidth: true
           +                    options: [qsTr("Clipboard"), qsTr("File")]
           +                    onActivated: index => {
+          +                        sourceSwitch.currentIndex = index
           +                        if (index === 0) root.refreshClipboardInfo()
           +                    }
           +                }
