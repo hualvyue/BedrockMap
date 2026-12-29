@@ -860,6 +860,10 @@
         <source>Apply</source>
         <translation>Apply</translation>
     </message>
+    <message>
+        <source>+ Add dimension</source>
+        <translation>+ Add dimension</translation>
+    </message>
 </context>
 <context>
     <name>DataKeyTreeModel</name>
@@ -1413,6 +1417,10 @@
         <source>Save settings</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Export current dimension</source>
+        <translation>Export current dimension</translation>
+    </message>
 </context>
 <context>
     <name>MapBiomeDialog</name>
@@ -1466,6 +1474,30 @@
     <message>
         <source>Loading region…</source>
         <translation>Loading region…</translation>
+    </message>
+    <message>
+        <source>Export whole dimension</source>
+        <translation>Export whole dimension</translation>
+    </message>
+    <message>
+        <source>Overworld</source>
+        <translation>Overworld</translation>
+    </message>
+    <message>
+        <source>Nether</source>
+        <translation>Nether</translation>
+    </message>
+    <message>
+        <source>The End</source>
+        <translation>The End</translation>
+    </message>
+    <message>
+        <source>Dimension %1</source>
+        <translation>Dimension %1</translation>
+    </message>
+    <message>
+        <source>Dimension bundles (*.bdim)</source>
+        <translation>Dimension bundles (*.bdim)</translation>
     </message>
 </context>
 <context>
@@ -1537,6 +1569,14 @@
     <message>
         <source>Open chunk editor</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy whole dimension</source>
+        <translation>Copy whole dimension</translation>
+    </message>
+    <message>
+        <source>Export whole dimension</source>
+        <translation>Export whole dimension</translation>
     </message>
 </context>
 <context>
@@ -1616,6 +1656,66 @@
     <message>
         <source>The region could not be imported.</source>
         <translation>The region could not be imported.</translation>
+    </message>
+    <message>
+        <source>Copying dimension…</source>
+        <translation>Copying dimension…</translation>
+    </message>
+    <message>
+        <source>This dimension has no chunks to copy.</source>
+        <translation>This dimension has no chunks to copy.</translation>
+    </message>
+    <message>
+        <source>Exporting dimension…</source>
+        <translation>Exporting dimension…</translation>
+    </message>
+    <message>
+        <source>This dimension has no chunks to export.</source>
+        <translation>This dimension has no chunks to export.</translation>
+    </message>
+    <message>
+        <source>Could not write the dimension file: %1</source>
+        <translation>Could not write the dimension file: %1</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain a copied dimension.</source>
+        <translation>The clipboard does not contain a copied dimension.</translation>
+    </message>
+    <message>
+        <source>Could not read the dimension file: %1</source>
+        <translation>Could not read the dimension file: %1</translation>
+    </message>
+    <message>
+        <source>Importing third-party dimension…</source>
+        <translation>Importing third-party dimension…</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain a valid dimension bundle.</source>
+        <translation>The clipboard does not contain a valid dimension bundle.</translation>
+    </message>
+    <message>
+        <source>The dimension bundle contains no chunks.</source>
+        <translation>The dimension bundle contains no chunks.</translation>
+    </message>
+    <message>
+        <source>Dimension %1 already exists in this world.</source>
+        <translation>Dimension %1 already exists in this world.</translation>
+    </message>
+    <message>
+        <source>No free dimension ID is available.</source>
+        <translation>No free dimension ID is available.</translation>
+    </message>
+    <message>
+        <source>Could not install the dimension declaration: %1</source>
+        <translation>Could not install the dimension declaration: %1</translation>
+    </message>
+    <message>
+        <source>Some imported chunks could not be staged.</source>
+        <translation>Some imported chunks could not be staged.</translation>
+    </message>
+    <message>
+        <source>Could not export the behavior pack: %1</source>
+        <translation>Could not export the behavior pack: %1</translation>
     </message>
 </context>
 <context>
@@ -3233,6 +3333,10 @@
         <source>Marker color</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Terrain diagnostic overlay</source>
+        <translation>Terrain diagnostic overlay</translation>
+    </message>
 </context>
 <context>
     <name>SettingsViewModel</name>
@@ -4055,6 +4159,10 @@ Current version: %2</translation>
         <source>Close world</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Export current dimension</source>
+        <translation>Export current dimension</translation>
+    </message>
 </context>
 <context>
     <name>WorldCard</name>
@@ -4488,6 +4596,14 @@ Continue?</translation>
         <source>Saving world…</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Select dimension bundle</source>
+        <translation>Select dimension bundle</translation>
+    </message>
+    <message>
+        <source>Dimension bundles (*.bdim *.bchks)</source>
+        <translation>Dimension bundles (*.bdim *.bchks)</translation>
+    </message>
 </context>
 <context>
     <name>io</name>
@@ -4520,6 +4636,105 @@ Continue?</translation>
     <message>
         <source>Could not save settings to %1.</source>
         <translation>Could not save settings to %1.</translation>
+    </message>
+</context>
+<context>
+    <name>ThirdPartyDimensionDialog</name>
+    <message>
+        <source>Add third-party dimension</source>
+        <translation>Add third-party dimension</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation>Clipboard</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>File</translation>
+    </message>
+    <message>
+        <source>Copied from: %1 / %2</source>
+        <translation>Copied from: %1 / %2</translation>
+    </message>
+    <message>
+        <source>No dimension bundle in clipboard. Export a dimension first.</source>
+        <translation>No dimension bundle in clipboard. Export a dimension first.</translation>
+    </message>
+    <message>
+        <source>Chunk range: %1..%2 , %3..%4</source>
+        <translation>Chunk range: %1..%2 , %3..%4</translation>
+    </message>
+    <message>
+        <source>No file selected</source>
+        <translation>No file selected</translation>
+    </message>
+    <message>
+        <source>Choose file</source>
+        <translation>Choose file</translation>
+    </message>
+    <message>
+        <source>Dimension details</source>
+        <translation>Dimension details</translation>
+    </message>
+    <message>
+        <source>Display name (optional)</source>
+        <translation>Display name (optional)</translation>
+    </message>
+    <message>
+        <source>Identifier (optional, e.g. bedrockmap:a_overworld)</source>
+        <translation>Identifier (optional, e.g. bedrockmap:a_overworld)</translation>
+    </message>
+    <message>
+        <source>Offset X (chunks)</source>
+        <translation>Offset X (chunks)</translation>
+    </message>
+    <message>
+        <source>Offset Z (chunks)</source>
+        <translation>Offset Z (chunks)</translation>
+    </message>
+    <message>
+        <source>One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.</source>
+        <translation>One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.</translation>
+    </message>
+    <message>
+        <source>Enter in Minecraft:</source>
+        <translation>Enter in Minecraft:</translation>
+    </message>
+    <message>
+        <source>Copy command</source>
+        <translation>Copy command</translation>
+    </message>
+    <message>
+        <source>Command copied.</source>
+        <translation>Command copied.</translation>
+    </message>
+    <message>
+        <source>Dimension %1 registered (ID %2).</source>
+        <translation>Dimension %1 registered (ID %2).</translation>
+    </message>
+    <message>
+        <source>Select dimension bundle</source>
+        <translation>Select dimension bundle</translation>
+    </message>
+    <message>
+        <source>Dimension bundles (*.bdim *.bchks)</source>
+        <translation>Dimension bundles (*.bdim *.bchks)</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Add</translation>
+    </message>
+    <message>
+        <source>No dimension bundle in clipboard.</source>
+        <translation>No dimension bundle in clipboard.</translation>
     </message>
 </context>
 </TS>

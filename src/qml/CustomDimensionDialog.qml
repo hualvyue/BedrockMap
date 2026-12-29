@@ -11,6 +11,7 @@ AppDialog {
 
     property var dimensions: []
     signal dimensionAccepted(int dimension)
+    signal addThirdPartyDimensionRequested
 
     title: qsTr("Custom dimension")
     preferredWidth: Theme.ui(380)
@@ -110,6 +111,14 @@ AppDialog {
 
             Item {
                 Layout.fillWidth: true
+            }
+
+            AppButton {
+                text: qsTr("+ Add dimension")
+                onClicked: {
+                    root.close()
+                    root.addThirdPartyDimensionRequested()
+                }
             }
 
             AppButton {

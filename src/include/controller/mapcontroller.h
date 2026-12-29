@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/binaryclipboard.h"
 #include "bedrock_key.h"
 #include "controller/regionimportcontroller.h"
 #include "model/mapviewstate.h"
@@ -126,6 +127,15 @@ class MapController final : public QObject {
     Q_INVOKABLE bool exportSelectionAsync(const QUrl& destination);
     [[nodiscard]] Q_INVOKABLE QVariantList biomeOptions() const;
     [[nodiscard]] Q_INVOKABLE QVariantList customDimensionOptions() const;
+    /// Metadata of a copied dimension bundle in the clipboard, or an empty map.
+    [[nodiscard]] Q_INVOKABLE QVariantMap clipboardDimensionInfo() const;
+    Q_INVOKABLE bool copyDimensionAsync(int dimension, const QString& displayName);
+    Q_INVOKABLE bool exportDimensionAsync(int dimension, const QString& displayName, const QUrl& destination);
+    Q_INVOKABLE bool addDimensionFromClipboardAsync(const QString& displayName, const QString& identifier, int offsetX, int offsetZ);
+    Q_INVOKABLE bool addDimensionFromFileAsync(const QUrl& source, const QString& displayName, const QString& identifier, int offsetX,
+                                               int offsetZ);
+    Q_INVOKABLE bool exportDimensionPackAsync(const QUrl& destination);
+    [[nodiscard]] Q_INVOKABLE QString teleportCommand(const QString& identifier, int blockX, int blockY, int blockZ) const;
     [[nodiscard]] Q_INVOKABLE QVariantMap mapFilterOptions() const;
     Q_INVOKABLE bool applyMapFilterOptions(const QVariantMap& options);
     QFuture<void> prepareClose();
@@ -151,6 +161,7 @@ class MapController final : public QObject {
     void blockHeightsReady(const QRect& chunks);
     void mapFilterChanged();
     void worldStateChanged();
+    void dimensionRegistered(const QString& identifier, int dimensionId, const QString& command);
 
    private:
     [[nodiscard]] QVariantMap blockAt(const QPointF& view_position, bool includeDetails) const;
@@ -163,18 +174,31 @@ class MapController final : public QObject {
         bool success{false};
         QString error;
         QByteArray clipboard;
+        BinaryClipboard::PayloadKind clipboardKind{BinaryClipboard::PayloadKind::ChunkRegion};
         bool imported{false};
         std::size_t affectedRegions{};
+        QString registeredIdentifier;
+        int registeredDimensionId{0};
+        int registeredBlockX{0};
+        int registeredBlockZ{0};
 
         static SelectionOperationResult fromEdit(const ChunkEditResult& edit, QString error);
 
         static SelectionOperationResult status(bool success, QString error = {}) { return {success, std::move(error), {}}; }
 
-        static SelectionOperationResult withClipboard(QByteArray clipboard) { return {true, {}, std::move(clipboard)}; }
+        static SelectionOperationResult withClipboard(QByteArray clipboard,
+                                                      BinaryClipboard::PayloadKind kind = BinaryClipboard::PayloadKind::ChunkRegion) {
+            SelectionOperationResult result;
+            result.success = true;
+            result.clipboard = std::move(clipboard);
+            result.clipboardKind = kind;
+            return result;
+        }
     };
     using SelectionOperation = std::function<SelectionOperationResult(AsyncLevelLoader&, const QRegion&, int)>;
     bool startSelectionOperation(QString text, SelectionOperation operation, QString action);
     bool startRegionOperation(QString text, SelectionOperation operation, const QRegion& region, int dimension, QString action);
+    bool startDimensionImport(const QByteArray& data, const QString& displayName, const QString& identifier, int offsetX, int offsetZ);
     void finishSelectionOperation();
 
     MapViewState& map_view_state_;

@@ -17,6 +17,8 @@ namespace {
                 return QStringLiteral("mcstructure");
             case BinaryClipboard::PayloadKind::NbtTag:
                 return QStringLiteral("nbt");
+            case BinaryClipboard::PayloadKind::DimensionBundle:
+                return QStringLiteral("dimension");
         }
         return {};
     }
@@ -29,6 +31,8 @@ namespace {
                 return clipboard_data::readMcstructure(mime_data);
             case BinaryClipboard::PayloadKind::NbtTag:
                 return clipboard_data::readNbtTag(mime_data);
+            case BinaryClipboard::PayloadKind::DimensionBundle:
+                return clipboard_data::readDimensionBundle(mime_data);
         }
         return {};
     }
@@ -49,6 +53,9 @@ namespace {
                     break;
                 case PayloadKind::NbtTag:
                     clipboard_data::writeNbtTag(*mime_data, data);
+                    break;
+                case PayloadKind::DimensionBundle:
+                    clipboard_data::writeDimensionBundle(*mime_data, data);
                     break;
             }
             clipboard->setMimeData(mime_data.release(), QClipboard::Clipboard);

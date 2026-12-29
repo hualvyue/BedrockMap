@@ -1,4 +1,7 @@
 #version 440
+// GLES mediump overflows world coordinates.
+precision highp float;
+precision highp int;
 layout(location = 0) in uvec4 packedPosition;
 layout(location = 1) in vec4 color;
 layout(location = 2) in uint face;

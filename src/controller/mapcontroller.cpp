@@ -8,15 +8,23 @@
 #include <QStringList>
 #include <QtConcurrent>
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <exception>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
 
 #include "base/appcontext.h"
 #include "base/binaryclipboard.h"
+#include "base/dimensionbundle.h"
 #include "bedrock_key.h"
 #include "color.h"
+#include "io/documentio.h"
 #include "loader/asynclevelloader.h"
 #include "loader/chunkoperator.h"
+#include "loader/dimensionpack.h"
 #include "loader/exportedregion.h"
 #include "loguru/loguru.hpp"
 #include "magic-enum/magic_enum.hpp"
@@ -252,7 +260,13 @@ QVariantList MapController::customDimensionOptions() const {
     QVariantList result;
     if (!loader_ || !loader_->isOpen()) return result;
 
-    auto dimensions = loader_->customDimensions();
+    // Read the table from the database so dimensions registered during this
+    // session show up without reopening the world.
+    auto table = dimensionpack::readDimensionTable(loader_->level());
+    std::vector<std::pair<std::string, int>> dimensions;
+    dimensions.reserve(table.size());
+    for (const auto& [name, id] : table) dimensions.emplace_back(name, id);
+    if (dimensions.empty()) dimensions = loader_->customDimensions();
     std::sort(dimensions.begin(), dimensions.end(), [](const auto& lhs, const auto& rhs) {
         return QString::localeAwareCompare(QString::fromStdString(lhs.first), QString::fromStdString(rhs.first)) < 0;
     });
@@ -264,6 +278,205 @@ QVariantList MapController::customDimensionOptions() const {
         result.append(option);
     }
     return result;
+}
+
+namespace {
+    DimensionBundle makeDimensionBundle(AsyncLevelLoader& loader, int dimension, const QString& displayName, const ExportedRegion& region) {
+        DimensionBundle bundle;
+        const auto table = dimensionpack::readDimensionTable(loader.level());
+        bundle.sourceWorldName = QFileInfo(QString::fromStdString(loader.level().root_path())).fileName();
+        bundle.sourceDimensionName = dimension == 0   ? QStringLiteral("Overworld")
+                                     : dimension == 1 ? QStringLiteral("Nether")
+                                     : dimension == 2 ? QStringLiteral("The End")
+                                                      : QStringLiteral("Dimension %1").arg(dimension);
+        for (const auto& [name, id] : table) {
+            if (id == dimension) {
+                bundle.sourceDimensionName = QString::fromStdString(name);
+                break;
+            }
+        }
+        bundle.sourceDimensionId = dimension;
+        bundle.displayName = displayName.trimmed().isEmpty() ? bundle.sourceDimensionName : displayName.trimmed();
+        int min_x = INT32_MAX;
+        int min_z = INT32_MAX;
+        int max_x = INT32_MIN;
+        int max_z = INT32_MIN;
+        for (const auto& chunk : region.chunks()) {
+            const auto pos = chunk.pos();
+            min_x = std::min(min_x, pos.x);
+            min_z = std::min(min_z, pos.z);
+            max_x = std::max(max_x, pos.x);
+            max_z = std::max(max_z, pos.z);
+        }
+        bundle.minChunkX = min_x;
+        bundle.minChunkZ = min_z;
+        bundle.maxChunkX = max_x;
+        bundle.maxChunkZ = max_z;
+        return bundle;
+    }
+}  // namespace
+
+QVariantMap MapController::clipboardDimensionInfo() const {
+    const QByteArray data = context_.binaryClipboard().read(BinaryClipboard::PayloadKind::DimensionBundle);
+    const auto bundle = DimensionBundle::deserialize(data);
+    QVariantMap info;
+    if (!bundle) return info;
+    info.insert(QStringLiteral("sourceWorldName"), bundle->sourceWorldName);
+    info.insert(QStringLiteral("sourceDimensionName"), bundle->sourceDimensionName);
+    info.insert(QStringLiteral("sourceDimensionId"), bundle->sourceDimensionId);
+    info.insert(QStringLiteral("displayName"), bundle->displayName);
+    info.insert(QStringLiteral("minChunkX"), bundle->minChunkX);
+    info.insert(QStringLiteral("minChunkZ"), bundle->minChunkZ);
+    info.insert(QStringLiteral("maxChunkX"), bundle->maxChunkX);
+    info.insert(QStringLiteral("maxChunkZ"), bundle->maxChunkZ);
+    return info;
+}
+
+bool MapController::copyDimensionAsync(int dimension, const QString& displayName) {
+    if (!loader_ || !loader_->isOpen() || operationRunning() || editing_blocked_) return false;
+    return startRegionOperation(
+        tr("Copying dimension…"),
+        [displayName](AsyncLevelLoader& loader, const QRegion&, int dim) {
+            ExportedRegion region;
+            for (const auto& cp : loader.chunkCoords().chunksInDimension(dim)) {
+                if (auto raw = loader.getRawChunk(cp)) region.addChunk(*raw);
+            }
+            if (region.isEmpty()) return SelectionOperationResult::status(false, tr("This dimension has no chunks to copy."));
+            const auto bytes = region.serialize();
+            DimensionBundle bundle = makeDimensionBundle(loader, dim, displayName, region);
+            bundle.payload = QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size()));
+            return SelectionOperationResult::withClipboard(bundle.serialize(), BinaryClipboard::PayloadKind::DimensionBundle);
+        },
+        QRegion(0, 0, 1, 1), dimension, QStringLiteral("copy-dimension"));
+}
+
+bool MapController::exportDimensionAsync(int dimension, const QString& displayName, const QUrl& destination) {
+    if (!loader_ || !loader_->isOpen() || operationRunning() || editing_blocked_ || destination.isEmpty()) return false;
+    QUrl target = destination;
+    if (target.isLocalFile()) {
+        QString path = target.toLocalFile();
+        if (QFileInfo(path).suffix().compare(QStringLiteral("bdim"), Qt::CaseInsensitive) != 0) path += QStringLiteral(".bdim");
+        target = QUrl::fromLocalFile(path);
+    }
+    return startRegionOperation(
+        tr("Exporting dimension…"),
+        [displayName, target](AsyncLevelLoader& loader, const QRegion&, int dim) {
+            ExportedRegion region;
+            for (const auto& cp : loader.chunkCoords().chunksInDimension(dim)) {
+                if (auto raw = loader.getRawChunk(cp)) region.addChunk(*raw);
+            }
+            if (region.isEmpty()) return SelectionOperationResult::status(false, tr("This dimension has no chunks to export."));
+            const auto bytes = region.serialize();
+            DimensionBundle bundle = makeDimensionBundle(loader, dim, displayName, region);
+            bundle.payload = QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size()));
+            const QString error = io::DocumentIo::writeBytes(target, bundle.serialize());
+            return SelectionOperationResult::status(error.isEmpty(),
+                                                    error.isEmpty() ? QString() : tr("Could not write the dimension file: %1").arg(error));
+        },
+        QRegion(0, 0, 1, 1), dimension, QStringLiteral("export-dimension"));
+}
+
+bool MapController::addDimensionFromClipboardAsync(const QString& displayName, const QString& identifier, int offsetX, int offsetZ) {
+    const QByteArray data = context_.binaryClipboard().read(BinaryClipboard::PayloadKind::DimensionBundle);
+    if (data.isEmpty()) {
+        emit operationFailed(tr("The clipboard does not contain a copied dimension."));
+        return false;
+    }
+    return startDimensionImport(data, displayName, identifier, offsetX, offsetZ);
+}
+
+bool MapController::addDimensionFromFileAsync(const QUrl& source, const QString& displayName, const QString& identifier, int offsetX,
+                                              int offsetZ) {
+    if (source.isEmpty()) return false;
+    const auto read = io::fileSystem().readAll(source);
+    if (!read.ok()) {
+        emit operationFailed(tr("Could not read the dimension file: %1").arg(read.error));
+        return false;
+    }
+    return startDimensionImport(read.data, displayName, identifier, offsetX, offsetZ);
+}
+
+bool MapController::startDimensionImport(const QByteArray& data, const QString& displayName, const QString& identifier, int offsetX,
+                                         int offsetZ) {
+    if (!loader_ || !loader_->isOpen() || operationRunning() || editing_blocked_) return false;
+    return startRegionOperation(
+        tr("Importing third-party dimension…"),
+        [data, displayName, identifier, offsetX, offsetZ](AsyncLevelLoader& loader, const QRegion&, int) {
+            std::optional<DimensionBundle> bundle = DimensionBundle::deserialize(data);
+            if (!bundle) {
+                // Also accept plain .bchks region exports from the selection system.
+                const ExportedRegion legacy = ExportedRegion::deserialize(data.constData(), static_cast<size_t>(data.size()));
+                if (legacy.isEmpty())
+                    return SelectionOperationResult::status(false, tr("The clipboard does not contain a valid dimension bundle."));
+                DimensionBundle wrapped;
+                wrapped.displayName = displayName.trimmed();
+                int min_x = INT32_MAX, min_z = INT32_MAX, max_x = INT32_MIN, max_z = INT32_MIN;
+                for (const auto& chunk : legacy.chunks()) {
+                    const auto pos = chunk.pos();
+                    min_x = std::min(min_x, pos.x);
+                    min_z = std::min(min_z, pos.z);
+                    max_x = std::max(max_x, pos.x);
+                    max_z = std::max(max_z, pos.z);
+                }
+                wrapped.minChunkX = min_x;
+                wrapped.minChunkZ = min_z;
+                wrapped.maxChunkX = max_x;
+                wrapped.maxChunkZ = max_z;
+                wrapped.payload = data;
+                bundle = std::move(wrapped);
+            }
+            ExportedRegion region = ExportedRegion::deserialize(bundle->payload.constData(), static_cast<size_t>(bundle->payload.size()));
+            if (region.isEmpty()) return SelectionOperationResult::status(false, tr("The dimension bundle contains no chunks."));
+
+            auto table = dimensionpack::readDimensionTable(loader.level());
+            const QString ident =
+                identifier.trimmed().isEmpty()
+                    ? dimensionpack::makeIdentifier(displayName.trimmed().isEmpty() ? bundle->displayName : displayName.trimmed(), table)
+                    : identifier.trimmed();
+            if (table.count(ident.toStdString()) > 0)
+                return SelectionOperationResult::status(false, tr("Dimension %1 already exists in this world.").arg(ident));
+            const int target_dim = dimensionpack::allocateDimensionId(table);
+            if (target_dim <= 0) return SelectionOperationResult::status(false, tr("No free dimension ID is available."));
+
+            const QString pack_error = dimensionpack::writeDeclaration(QString::fromStdString(loader.level().root_path()), ident);
+            if (!pack_error.isEmpty())
+                return SelectionOperationResult::status(false, tr("Could not install the dimension declaration: %1").arg(pack_error));
+
+            for (auto& chunk : region.chunks()) {
+                const auto pos = chunk.pos();
+                chunk.move_to(bl::chunk_pos(pos.x + offsetX, pos.z + offsetZ, target_dim), &loader.level());
+            }
+            const auto edit = loader.putRawChunks(region.chunks());
+            if (!edit) return SelectionOperationResult::status(false, tr("Some imported chunks could not be staged."));
+
+            table[ident.toStdString()] = target_dim;
+            std::unordered_map<std::string, std::string> global_modifies;
+            global_modifies[bl::bedrock_level::CUSTOM_DIM_TABLE_KEY] = dimensionpack::encodeDimensionTable(table);
+            const auto commit = loader.commitEdits(global_modifies, nullptr);
+            if (!commit.success) return SelectionOperationResult::status(false, commit.error);
+
+            auto result = SelectionOperationResult::status(true);
+            result.registeredIdentifier = ident;
+            result.registeredDimensionId = target_dim;
+            result.registeredBlockX = (bundle->minChunkX + bundle->maxChunkX + 1) * 8 + offsetX * 16;
+            result.registeredBlockZ = (bundle->minChunkZ + bundle->maxChunkZ + 1) * 8 + offsetZ * 16;
+            return result;
+        },
+        QRegion(0, 0, 1, 1), dimension(), QStringLiteral("import-dimension"));
+}
+
+bool MapController::exportDimensionPackAsync(const QUrl& destination) {
+    if (!loader_ || !loader_->isOpen() || destination.isEmpty()) return false;
+    const QString error = dimensionpack::exportMcpack(QString::fromStdString(loader_->level().root_path()), destination);
+    if (!error.isEmpty()) {
+        emit operationFailed(tr("Could not export the behavior pack: %1").arg(error));
+        return false;
+    }
+    return true;
+}
+
+QString MapController::teleportCommand(const QString& identifier, int blockX, int blockY, int blockZ) const {
+    return QStringLiteral("/execute in %1 run tp @s %2 %3 %4").arg(identifier).arg(blockX).arg(blockY).arg(blockZ);
 }
 
 void MapController::setLevelLoader(AsyncLevelLoader* loader) {
@@ -443,7 +656,11 @@ void MapController::cancelSelectionDrag() {
 }
 
 MapController::SelectionOperationResult MapController::SelectionOperationResult::fromEdit(const ChunkEditResult& edit, QString error) {
-    return {static_cast<bool>(edit), std::move(error), {}, false, edit.affectedRegions.size()};
+    SelectionOperationResult result;
+    result.success = static_cast<bool>(edit);
+    result.error = std::move(error);
+    result.affectedRegions = edit.affectedRegions.size();
+    return result;
 }
 
 bool MapController::deleteSelectionAsync() {
@@ -687,7 +904,7 @@ void MapController::finishSelectionOperation() {
         return;
     }
     if (!result.clipboard.isEmpty()) {
-        if (!context_.binaryClipboard().write(BinaryClipboard::PayloadKind::ChunkRegion, result.clipboard)) {
+        if (!context_.binaryClipboard().write(result.clipboardKind, result.clipboard)) {
             emit operationFailed(tr("The clipboard is not available."));
             return;
         }
@@ -700,6 +917,10 @@ void MapController::finishSelectionOperation() {
     const MapOperationLogResult log_result{result.affectedRegions, result.clipboard.size()};
     logMapOperation(loguru::Verbosity_INFO, "finished", completed_action, operation_dimension_, completed_region, deleted_chunks,
                     modified_chunks, &log_result);
+    if (!result.registeredIdentifier.isEmpty()) {
+        emit dimensionRegistered(result.registeredIdentifier, result.registeredDimensionId,
+                                 teleportCommand(result.registeredIdentifier, result.registeredBlockX, 80, result.registeredBlockZ));
+    }
     emit operationFinished();
 }
 

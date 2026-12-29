@@ -295,7 +295,8 @@ void TerrainQuickItem::setProvider(TerrainDataProvider* provider) {
     created_tile_layers_.store(0);
     if (provider_) {
         const auto& settings = provider_->settings();
-        render_settings_ = TerrainRenderSettingsSnapshot(settings.renderStyle, settings.gpuHighDetailMap);
+        render_settings_ =
+            TerrainRenderSettingsSnapshot(settings.renderStyle, settings.gpuHighDetailMap, settings.terrainDiagnosticOverlay);
         provider_->setTimings(metricsEnabled() ? timings_ : std::shared_ptr<RenderTimings>{});
     }
     request_.blocksPerTexel = 1;

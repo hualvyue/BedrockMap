@@ -860,6 +860,10 @@
         <source>Apply</source>
         <translation>应用</translation>
     </message>
+    <message>
+        <source>+ Add dimension</source>
+        <translation>+ 添加维度</translation>
+    </message>
 </context>
 <context>
     <name>DataKeyTreeModel</name>
@@ -1413,6 +1417,10 @@
         <source>Save settings</source>
         <translation>保存设置</translation>
     </message>
+    <message>
+        <source>Export current dimension</source>
+        <translation>导出当前维度</translation>
+    </message>
 </context>
 <context>
     <name>MapBiomeDialog</name>
@@ -1466,6 +1474,30 @@
     <message>
         <source>Loading region…</source>
         <translation>正在读取区域……</translation>
+    </message>
+    <message>
+        <source>Export whole dimension</source>
+        <translation>导出整个维度</translation>
+    </message>
+    <message>
+        <source>Overworld</source>
+        <translation>主世界</translation>
+    </message>
+    <message>
+        <source>Nether</source>
+        <translation>下界</translation>
+    </message>
+    <message>
+        <source>The End</source>
+        <translation>末地</translation>
+    </message>
+    <message>
+        <source>Dimension %1</source>
+        <translation>维度 %1</translation>
+    </message>
+    <message>
+        <source>Dimension bundles (*.bdim)</source>
+        <translation>维度数据包 (*.bdim)</translation>
     </message>
 </context>
 <context>
@@ -1537,6 +1569,14 @@
     <message>
         <source>Open chunk editor</source>
         <translation type="unfinished">打开区块编辑器</translation>
+    </message>
+    <message>
+        <source>Copy whole dimension</source>
+        <translation>复制整个维度</translation>
+    </message>
+    <message>
+        <source>Export whole dimension</source>
+        <translation>导出整个维度</translation>
     </message>
 </context>
 <context>
@@ -1616,6 +1656,66 @@
     <message>
         <source>The region could not be imported.</source>
         <translation>无法导入区域。</translation>
+    </message>
+    <message>
+        <source>Copying dimension…</source>
+        <translation>正在复制维度……</translation>
+    </message>
+    <message>
+        <source>This dimension has no chunks to copy.</source>
+        <translation>该维度没有可复制的区块。</translation>
+    </message>
+    <message>
+        <source>Exporting dimension…</source>
+        <translation>正在导出维度……</translation>
+    </message>
+    <message>
+        <source>This dimension has no chunks to export.</source>
+        <translation>该维度没有可导出的区块。</translation>
+    </message>
+    <message>
+        <source>Could not write the dimension file: %1</source>
+        <translation>无法写入维度文件：%1</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain a copied dimension.</source>
+        <translation>剪贴板中没有已复制的维度。</translation>
+    </message>
+    <message>
+        <source>Could not read the dimension file: %1</source>
+        <translation>无法读取维度文件：%1</translation>
+    </message>
+    <message>
+        <source>Importing third-party dimension…</source>
+        <translation>正在导入第三方维度……</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain a valid dimension bundle.</source>
+        <translation>剪贴板中没有有效的维度数据包。</translation>
+    </message>
+    <message>
+        <source>The dimension bundle contains no chunks.</source>
+        <translation>维度数据包中没有任何区块。</translation>
+    </message>
+    <message>
+        <source>Dimension %1 already exists in this world.</source>
+        <translation>此世界中已存在维度 %1。</translation>
+    </message>
+    <message>
+        <source>No free dimension ID is available.</source>
+        <translation>没有可用的维度 ID。</translation>
+    </message>
+    <message>
+        <source>Could not install the dimension declaration: %1</source>
+        <translation>无法安装维度声明：%1</translation>
+    </message>
+    <message>
+        <source>Some imported chunks could not be staged.</source>
+        <translation>部分导入的区块无法暂存。</translation>
+    </message>
+    <message>
+        <source>Could not export the behavior pack: %1</source>
+        <translation>无法导出行为包：%1</translation>
     </message>
 </context>
 <context>
@@ -3233,6 +3333,10 @@
         <source>Marker color</source>
         <translation>标记颜色</translation>
     </message>
+    <message>
+        <source>Terrain diagnostic overlay</source>
+        <translation>地形诊断图层</translation>
+    </message>
 </context>
 <context>
     <name>SettingsViewModel</name>
@@ -4055,6 +4159,10 @@ Current version: %2</source>
         <source>Close world</source>
         <translation>关闭世界</translation>
     </message>
+    <message>
+        <source>Export current dimension</source>
+        <translation>导出当前维度</translation>
+    </message>
 </context>
 <context>
     <name>WorldCard</name>
@@ -4488,6 +4596,14 @@ Continue?</source>
         <source>Saving world…</source>
         <translation>正在保存世界……</translation>
     </message>
+    <message>
+        <source>Select dimension bundle</source>
+        <translation>选择维度数据包</translation>
+    </message>
+    <message>
+        <source>Dimension bundles (*.bdim *.bchks)</source>
+        <translation>维度数据包 (*.bdim *.bchks)</translation>
+    </message>
 </context>
 <context>
     <name>io</name>
@@ -4520,6 +4636,105 @@ Continue?</source>
     <message>
         <source>Could not save settings to %1.</source>
         <translation>无法将设置保存到 %1。</translation>
+    </message>
+</context>
+<context>
+    <name>ThirdPartyDimensionDialog</name>
+    <message>
+        <source>Add third-party dimension</source>
+        <translation>添加第三方维度</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>来源</translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation>剪贴板</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Copied from: %1 / %2</source>
+        <translation>复制自：%1 / %2</translation>
+    </message>
+    <message>
+        <source>No dimension bundle in clipboard. Export a dimension first.</source>
+        <translation>剪贴板中没有维度数据包，请先导出维度。</translation>
+    </message>
+    <message>
+        <source>Chunk range: %1..%2 , %3..%4</source>
+        <translation>区块范围：%1..%2 ，%3..%4</translation>
+    </message>
+    <message>
+        <source>No file selected</source>
+        <translation>未选择文件</translation>
+    </message>
+    <message>
+        <source>Choose file</source>
+        <translation>选择文件</translation>
+    </message>
+    <message>
+        <source>Dimension details</source>
+        <translation>维度信息</translation>
+    </message>
+    <message>
+        <source>Display name (optional)</source>
+        <translation>显示名称（可选）</translation>
+    </message>
+    <message>
+        <source>Identifier (optional, e.g. bedrockmap:a_overworld)</source>
+        <translation>标识符（可选，例如 bedrockmap:a_overworld）</translation>
+    </message>
+    <message>
+        <source>Offset X (chunks)</source>
+        <translation>X 偏移（区块）</translation>
+    </message>
+    <message>
+        <source>Offset Z (chunks)</source>
+        <translation>Z 偏移（区块）</translation>
+    </message>
+    <message>
+        <source>One universal behavior pack will be installed in this world. Every added dimension writes a declaration into it; no reinstall needed. Requires Minecraft 1.26.50 or newer.</source>
+        <translation>将在此世界中安装一个通用行为包，之后每次添加维度都会向其中写入声明，无需重新安装。需要 Minecraft 1.26.50 或更高版本。</translation>
+    </message>
+    <message>
+        <source>Enter in Minecraft:</source>
+        <translation>在 Minecraft 中执行：</translation>
+    </message>
+    <message>
+        <source>Copy command</source>
+        <translation>复制命令</translation>
+    </message>
+    <message>
+        <source>Command copied.</source>
+        <translation>命令已复制。</translation>
+    </message>
+    <message>
+        <source>Dimension %1 registered (ID %2).</source>
+        <translation>维度 %1 已注册（ID %2）。</translation>
+    </message>
+    <message>
+        <source>Select dimension bundle</source>
+        <translation>选择维度数据包</translation>
+    </message>
+    <message>
+        <source>Dimension bundles (*.bdim *.bchks)</source>
+        <translation>维度数据包 (*.bdim *.bchks)</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <source>No dimension bundle in clipboard.</source>
+        <translation>剪贴板中没有维度数据包。</translation>
     </message>
 </context>
 </TS>

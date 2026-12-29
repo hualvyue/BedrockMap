@@ -375,6 +375,10 @@ Item {
                             setting: "showMapDebugButton"
                         }
                         SettingSwitchRow {
+                            label: qsTr("Terrain diagnostic overlay")
+                            setting: "terrainDiagnosticOverlay"
+                        }
+                        SettingSwitchRow {
                             label: qsTr("Show status bar")
                             setting: "showMapStatusBar"
                         }

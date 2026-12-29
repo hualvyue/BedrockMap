@@ -14,6 +14,7 @@ Rectangle {
 
     signal entryRequested(var entry)
     signal saveRequested
+    signal exportDimensionRequested
     signal closeRequested
 
     width: Theme.sidebarCollapsedWidth
@@ -95,6 +96,14 @@ Rectangle {
             visible: !!sidebar.session
             enabled: !!sidebar.session && sidebar.session.canSave
             onClicked: sidebar.saveRequested()
+        }
+        AppIconButton {
+            x: (parent.width - width) / 2
+            iconName: "export_dimension"
+            label: qsTr("Export current dimension")
+            visible: !!sidebar.session && sidebar.session.titleBarNavigationVisible
+            enabled: visible
+            onClicked: sidebar.exportDimensionRequested()
         }
         AppIconButton {
             x: (parent.width - width) / 2

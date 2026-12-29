@@ -20,7 +20,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 uOverviewRect;
     vec4 uChecker;
     vec4 uCheckerAlternate;
-    vec4 uVoidOptions; // transparent void, outline width in blocks (0 = off), blocks per pixel
+    vec4 uVoidOptions; // transparent void, outline width in blocks (0 = off), blocks per pixel, diagnostic overlay
 };
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);

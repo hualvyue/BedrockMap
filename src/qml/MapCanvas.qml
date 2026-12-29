@@ -94,6 +94,19 @@ Item {
         }
     }
 
+    FileUrlDialog {
+        id: dimensionExportDialog
+        title: qsTr("Export whole dimension")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "bdim"
+        nameFilters: [qsTr("Dimension bundles (*.bdim)"), FileDialogSupport.allFilesFilter]
+        property int dimension: 0
+        onAccepted: {
+            if (canvas.controller)
+                canvas.controller.exportDimensionAsync(dimension, canvas.dimensionLabel(dimension), selectedUrl)
+        }
+    }
+
     MapBiomeDialog {
         id: biomeDialog
         parent: Overlay.overlay
@@ -117,6 +130,8 @@ Item {
         onSetBiomeRequested: canvas.openBiomePicker()
         onCopySelectionRequested: canvas.copySelectedChunks()
         onExportSelectionRequested: canvas.openChunkRegionExport()
+        onCopyDimensionRequested: canvas.copyWholeDimension()
+        onExportDimensionRequested: canvas.openDimensionExport()
         onPasteRequested: canvas.pasteAtRequestedPosition()
         onImportRequested: canvas.openChunkImportDialog()
         onCopyTextRequested: function (text) {
@@ -385,6 +400,28 @@ Item {
     function openChunkRegionExport() {
         exportDialog.selectedFile = FileDialogSupport.selectedUrl(exportDialog, "chunkregion.bchks")
         exportDialog.open()
+    }
+    function dimensionLabel(dim) {
+        if (dim === 0)
+            return qsTr("Overworld")
+        if (dim === 1)
+            return qsTr("Nether")
+        if (dim === 2)
+            return qsTr("The End")
+        return qsTr("Dimension %1").arg(dim)
+    }
+    function copyWholeDimension() {
+        if (canvas.controller)
+            canvas.controller.copyDimensionAsync(canvas.controller.dimension,
+                                                 canvas.dimensionLabel(canvas.controller.dimension))
+    }
+    function openDimensionExport() {
+        if (!canvas.controller)
+            return
+        dimensionExportDialog.dimension = canvas.controller.dimension
+        dimensionExportDialog.selectedFile = FileDialogSupport.selectedUrl(dimensionExportDialog, "dimension-"
+                                                                           + canvas.controller.dimension + ".bdim")
+        dimensionExportDialog.open()
     }
     function openMapContextMenu(position) {
         if (browseOnly || inputBlocked || importActive)

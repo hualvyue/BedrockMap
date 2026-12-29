@@ -282,14 +282,15 @@ Item {
         }
     }
 
+    function exportCurrentDimension() {
+        if (canvas && canvas.controller && !canvas.controller.operationRunning)
+            canvas.openDimensionExport()
+    }
+
     function openCustomDimensionDialog() {
         if (!mapController)
             return
         const options = mapController.customDimensionOptions()
-        if (options.length === 0) {
-            App.notifications.info(qsTr("This world has no custom dimensions."))
-            return
-        }
         customDimensionDialog.openFor(options, mapController.dimension)
     }
     function toggleMapOverlay(name) {
@@ -884,6 +885,7 @@ Item {
         entries: workspace.workspaceEntries
         onEntryRequested: entry => workspace.activateWorkspaceEntry(entry)
         onSaveRequested: workspace.saveRequested()
+        onExportDimensionRequested: workspace.exportCurrentDimension()
         onCloseRequested: workspace.closeRequested()
     }
 
@@ -947,5 +949,20 @@ Item {
     CustomDimensionDialog {
         id: customDimensionDialog
         onDimensionAccepted: dimension => workspace.mapController.setDimension(dimension)
+        onAddThirdPartyDimensionRequested: thirdPartyDimensionDialog.openDialog()
+    }
+
+    FileUrlDialog {
+        id: dimensionBundleFileDialog
+        title: qsTr("Select dimension bundle")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Dimension bundles (*.bdim *.bchks)"), FileDialogSupport.allFilesFilter]
+        onAccepted: thirdPartyDimensionDialog.setSelectedFile(selectedUrl)
+    }
+
+    ThirdPartyDimensionDialog {
+        id: thirdPartyDimensionDialog
+        controller: workspace.mapController
+        onChooseFileRequested: dimensionBundleFileDialog.open()
     }
 }

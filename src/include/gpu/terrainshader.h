@@ -15,10 +15,15 @@ struct TerrainRenderSettingsSnapshot {
     GpuRenderOptions gpu;
     int cpuShadowLevel{RenderStyle::Shadow{}.level};
     bool highDetailMap{false};
+    /// Color-code rejected terrain samples for driver diagnostics.
+    bool diagnosticOverlay{false};
 
     TerrainRenderSettingsSnapshot() = default;
-    explicit TerrainRenderSettingsSnapshot(const RenderStyle& style, bool highDetail = false)
-        : gpu(gpuRenderOptionsFromStyle(style)), cpuShadowLevel(style.shadow.level), highDetailMap(highDetail) {}
+    explicit TerrainRenderSettingsSnapshot(const RenderStyle& style, bool highDetail = false, bool diagnostics = false)
+        : gpu(gpuRenderOptionsFromStyle(style)),
+          cpuShadowLevel(style.shadow.level),
+          highDetailMap(highDetail),
+          diagnosticOverlay(diagnostics) {}
 
     /// Requested tile-array slices; the render thread clamps to the device limit.
     [[nodiscard]] int tileLayers() const {

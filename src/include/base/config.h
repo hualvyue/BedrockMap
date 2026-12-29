@@ -84,6 +84,8 @@ namespace setting {
         bool showMapDebugButton{false};
 #endif
         bool showMapStatusBar{true};
+        /// Color-code why the GPU rejected a terrain sample, for driver diagnostics.
+        bool terrainDiagnosticOverlay{false};
 #ifdef Q_OS_ANDROID
         bool showMapCrosshair{true};
 #else

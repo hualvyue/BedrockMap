@@ -12,6 +12,8 @@
 #include "loader/worldsource.h"
 
 class WorldMetadataListModel : public QAbstractListModel {
+    // Expose the metatype so qmltyperegistrar accepts the derived QML type.
+    Q_OBJECT
    public:
     enum Role {
         PathRole = Qt::UserRole + 1,

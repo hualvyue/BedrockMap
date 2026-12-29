@@ -170,6 +170,7 @@ setting::Settings setting::read() {
     s.beginGroup("Map");
     loaded.showMapDebugButton = s.value("show_debug_button", loaded.showMapDebugButton).toBool();
     loaded.showMapStatusBar = s.value("show_status_bar", loaded.showMapStatusBar).toBool();
+    loaded.terrainDiagnosticOverlay = s.value("terrain_diagnostic_overlay", loaded.terrainDiagnosticOverlay).toBool();
     loaded.showMapCrosshair = s.value("show_crosshair", loaded.showMapCrosshair).toBool();
     const QString initial_map_position = s.value("initial_position", loaded.initialMapPosition).toString();
     if (initial_map_position == QStringLiteral("origin") || initial_map_position == QStringLiteral("world_spawn") ||
@@ -332,6 +333,7 @@ QString setting::save(const Settings& values) {
     s.beginGroup("Map");
     s.setValue("show_debug_button", values.showMapDebugButton);
     s.setValue("show_status_bar", values.showMapStatusBar);
+    s.setValue("terrain_diagnostic_overlay", values.terrainDiagnosticOverlay);
     s.setValue("show_crosshair", values.showMapCrosshair);
     s.setValue("initial_position", values.initialMapPosition);
     s.setValue("min_scale_level", values.minimumScaleLevel);

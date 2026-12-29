@@ -1,4 +1,7 @@
 #version 440
+// GLES mediump overflows world coordinates and regionHash.
+precision highp float;
+precision highp int;
 layout(location = 0) in vec2 v_texcoord;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {

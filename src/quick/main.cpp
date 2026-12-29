@@ -3,6 +3,9 @@
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
+#if defined(Q_OS_ANDROID)
+#include <QJniObject>
+#endif
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QStyleHints>
@@ -31,6 +34,26 @@ namespace {
         }
     }
 
+#if defined(Q_OS_ANDROID)
+    // Kirin and Snapdragon drivers lose terrain page-table residency on the
+    // Qt OpenGL ES path; Vulkan is verified working on those SoCs.
+    bool androidPrefersVulkan() {
+        const auto field = [](const char* name) {
+            return QJniObject::getStaticObjectField("android/os/Build", name, "Ljava/lang/String;").toString().toLower();
+        };
+        // Public android.os.Build fields only: avoid hidden SystemProperties APIs.
+        const QString id = field("HARDWARE") + " " + field("BOARD") + " " + field("PRODUCT") + " " + field("DEVICE");
+        const QString maker = field("MANUFACTURER");
+        if (id.contains("kirin") || id.contains("hisilicon") || id.contains("hi36") || id.contains("hi37") || id.contains("hi38") ||
+            ((maker == "huawei" || maker == "honor") && id.contains("hi")))
+            return true;
+        if (id.contains("qcom") || id.contains("snapdragon") || id.contains("sdm") || id.contains("msm") || id.contains("sm8") ||
+            id.contains("sm7") || id.contains("sm6") || id.contains("lahaina") || id.contains("taro") || id.contains("kalama"))
+            return true;
+        return false;
+    }
+#endif
+
     void setupGraphicsBackend() {
         // Qt decides whether to allocate GPU timestamps when creating the scene graph.
         if (setting::current().showMapDebugButton && !qEnvironmentVariableIsSet("QSG_RHI_PROFILE")) qputenv("QSG_RHI_PROFILE", "1");
@@ -42,8 +65,8 @@ namespace {
         // Leave environment overrides to Qt only when no explicit API was requested.
         if (backend == QStringLiteral("automatic") && !environment.isEmpty()) return;
 #if defined(Q_OS_ANDROID)
-        // Some Android drivers cannot create the Vulkan surface used by QQuickRhiItem.
-        if (backend == QStringLiteral("automatic")) backend = QStringLiteral("opengl");
+        // Keep OpenGL ES for other chips; Settings can still override.
+        if (backend == QStringLiteral("automatic")) backend = androidPrefersVulkan() ? QStringLiteral("vulkan") : QStringLiteral("opengl");
 #elif defined(Q_OS_WASM)
         backend = QStringLiteral("opengl");
 #endif

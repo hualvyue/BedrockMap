@@ -463,6 +463,15 @@ Window {
                         onClicked: window.saveActiveSession()
                     },
                     AppIconButton {
+                        visible: window.sessionTitleBarActions && window.activeSession
+                                 && window.activeSession.titleBarNavigationVisible && !!window.worldWorkspace
+                                 && !!window.worldWorkspace.mapController
+                        iconName: "export_dimension"
+                        label: qsTr("Export current dimension")
+                        enabled: window.worldWorkspace && !window.worldWorkspace.mapController.operationRunning
+                        onClicked: window.worldWorkspace.exportCurrentDimension()
+                    },
+                    AppIconButton {
                         visible: window.sessionTitleBarActions
                         iconName: "exit"
                         label: qsTr("Close active session")

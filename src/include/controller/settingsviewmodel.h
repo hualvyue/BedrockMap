@@ -16,6 +16,7 @@ class SettingsViewModel final : public QObject {
     Q_PROPERTY(bool collapseSidebarOnStartup READ collapseSidebarOnStartup WRITE setCollapseSidebarOnStartup NOTIFY settingsChanged)
     Q_PROPERTY(bool showMapDebugButton READ showMapDebugButton WRITE setShowMapDebugButton NOTIFY settingsChanged)
     Q_PROPERTY(bool showMapStatusBar READ showMapStatusBar WRITE setShowMapStatusBar NOTIFY settingsChanged)
+    Q_PROPERTY(bool terrainDiagnosticOverlay READ terrainDiagnosticOverlay WRITE setTerrainDiagnosticOverlay NOTIFY settingsChanged)
     Q_PROPERTY(bool showMapCrosshair READ showMapCrosshair WRITE setShowMapCrosshair NOTIFY settingsChanged)
     Q_PROPERTY(QString initialMapPosition READ initialMapPosition WRITE setInitialMapPosition NOTIFY settingsChanged)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
@@ -85,6 +86,7 @@ class SettingsViewModel final : public QObject {
     bool collapseSidebarOnStartup() const { return values_.collapseSidebarOnStartup; }
     bool showMapDebugButton() const { return values_.showMapDebugButton; }
     bool showMapStatusBar() const { return values_.showMapStatusBar; }
+    bool terrainDiagnosticOverlay() const { return values_.terrainDiagnosticOverlay; }
     bool showMapCrosshair() const { return values_.showMapCrosshair; }
     QString initialMapPosition() const { return values_.initialMapPosition; }
     QString language() const { return values_.language; }
@@ -157,6 +159,7 @@ class SettingsViewModel final : public QObject {
     void setCollapseSidebarOnStartup(bool value);
     void setShowMapDebugButton(bool value);
     void setShowMapStatusBar(bool value);
+    void setTerrainDiagnosticOverlay(bool value);
     void setShowMapCrosshair(bool value);
     void setInitialMapPosition(const QString& value);
     void setLanguage(const QString& value);

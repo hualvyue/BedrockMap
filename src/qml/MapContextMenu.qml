@@ -25,6 +25,8 @@ AppMenu {
     signal setBiomeRequested
     signal copySelectionRequested
     signal exportSelectionRequested
+    signal copyDimensionRequested
+    signal exportDimensionRequested
     signal pasteRequested
     signal importRequested
     signal copyTextRequested(string text)
@@ -93,6 +95,19 @@ AppMenu {
     AppMenuSeparator {
         visible: root.insideSelection
     }
+
+    AppMenuItem {
+        text: qsTr("Copy whole dimension")
+        enabled: root.operationEnabled
+        onTriggered: root.copyDimensionRequested()
+    }
+    AppMenuItem {
+        text: qsTr("Export whole dimension")
+        enabled: root.operationEnabled
+        onTriggered: root.exportDimensionRequested()
+    }
+
+    AppMenuSeparator {}
 
     AppMenuItem {
         text: qsTr("Paste selection")

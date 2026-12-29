@@ -11,7 +11,7 @@
 /// short marker instead.
 class BinaryClipboard {
    public:
-    enum class PayloadKind { ChunkRegion, Mcstructure, NbtTag };
+    enum class PayloadKind { ChunkRegion, Mcstructure, NbtTag, DimensionBundle };
 
     virtual ~BinaryClipboard() = default;
 

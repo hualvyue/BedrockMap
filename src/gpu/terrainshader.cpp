@@ -12,6 +12,7 @@ TerrainArrayUniformBody terrainUniforms(const TerrainRenderSettingsSnapshot& set
     TerrainArrayUniformBody body;
     body.void_options[0] = transparentVoid ? 1.0f : 0.0f;
     body.void_options[2] = static_cast<float>(1.0 / std::max(devicePxPerBlock, 0.01));
+    body.void_options[3] = settings.diagnosticOverlay ? 1.0f : 0.0f;
     {
         constexpr qreal outline_device_pixels = 4.0;
         constexpr qreal outline_min_device_pixels_per_block = 0.125;
